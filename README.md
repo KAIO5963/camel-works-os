@@ -1,36 +1,23 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# CAMEL WORKS OS｜施工管理・経営統合業務システム
 
-## Getting Started
+建設会社向けの施工管理・原価・発注・キャッシュフロー・AI業務自動化システムです。
 
-First, run the development server:
+- **ライブ動作版（GitHub Pages）**: https://kaio5963.github.io/camel-works-os/
+- **設計書・要件定義書（日本語）**: [docs/DESIGN_SPEC.md](docs/DESIGN_SPEC.md)
 
+## 主な実装機能（Phase 1〜5）
+- **Phase 1 基幹システム**: ログイン・権限管理、ダッシュボード、案件管理（自動採番＆テンプレート連動）、協力業者管理、タスク管理、見積依頼（施工日からの6段階自動逆算＆相見積比較）、発注管理（人間承認ゲート＆注文書印刷）、実行予算・原価管理（Excel直接セル編集＆一括貼付＆CSV出力）
+- **Phase 2 経営管理**: 請求・支払管理、12ヶ月キャッシュフロー・資金ショート予測、銀行残高・固定費管理、追加変更工事（9段階ワークフロー＆予算・請求自動連動）
+- **Phase 3 工程・業務自動化**: ガントチャート工程表（依存関係カスケード自動再計算・休日設定・必要人工）、工事日報、週間報告書自動生成、質疑書、施工チェックリスト、安全・竣工書類、リマインド通知
+- **Phase 4 AI業務連携**: AI議事録（Plaud文字起こし抽出＆人間承認ゲート）、見積AI読取＆異常単価・漏れ検知、請求書×発注書自動照合、全社横断検索
+- **Phase 5 高度自動化・SaaS基盤**: 工事写真一括アップロード・AIコメント・撮影不足検知・工事写真台帳PDF、図面数量拾い支援、AI原価予測(EAC)、監査ログ、ゴミ箱復元、全データJSONバックアップ
+
+## ローカル開発起動（Next.js + TypeScript + SQLite）
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
-
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+初期デモアカウント（共通パスワード: `camel2026`）:
+- 代表取締役（管理者・発注承認可）: `admin@camelworks.jp`
+- 現場監督: `manager@camelworks.jp`
+- 施工事務・経理: `staff@camelworks.jp`

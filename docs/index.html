@@ -1,0 +1,1608 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CAMEL WORKS OS｜施工管理・経営統合システム</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { box-sizing: border-box; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #ffffff !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 antialiased m-0 p-0">
+  <div id="app" class="flex flex-col lg:flex-row"></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="no-print fixed bottom-20 right-4 z-50 flex flex-col gap-2 lg:bottom-5"></div>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = "camel_works_os_state_v1";
+
+      // ---------- Utility helpers ----------
+      const fmtYen = (n, inclTax = false, sym = true) => {
+        if (n === null || n === undefined || Number.isNaN(Number(n))) return "—";
+        const v = inclTax ? Math.floor(Number(n) * 1.1) : Math.round(Number(n));
+        const abs = Math.abs(v).toLocaleString("ja-JP");
+        const sign = v < 0 ? "-" : "";
+        return sym ? `${sign}¥${abs}` : `${sign}${abs}`;
+      };
+      const fmtPct = (v) => (Number.isFinite(v) ? `${v.toFixed(1)}%` : "0.0%");
+      const esc = (s) =>
+        String(s ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      const todayStr = () => "2026-12-23";
+      const addDays = (dateStr, days) => {
+        if (!dateStr) return "";
+        const d = new Date(dateStr + "T00:00:00Z");
+        if (Number.isNaN(d.getTime())) return dateStr;
+        d.setUTCDate(d.getUTCDate() + days);
+        return d.toISOString().slice(0, 10);
+      };
+      const diffDays = (a, b) => {
+        const d1 = new Date(a + "T00:00:00Z");
+        const d2 = new Date(b + "T00:00:00Z");
+        if (Number.isNaN(d1) || Number.isNaN(d2)) return 1;
+        return Math.max(1, Math.round((d2 - d1) / 86400000) + 1);
+      };
+      const uid = (p) => `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+      const makePhotoSvg = (bg, accent, proj, trade, loc, phaseLabel, dt) => {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg}"/><stop offset="100%" stop-color="${accent}"/></linearGradient></defs><rect width="640" height="400" fill="url(#g)"/><rect x="20" y="20" width="110" height="30" rx="6" fill="#0F2540" opacity="0.9"/><text x="75" y="40" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="bold" fill="#fff">${phaseLabel}</text><rect x="20" y="275" width="330" height="105" rx="4" fill="#14532d" stroke="#fff" stroke-width="2.5"/><text x="32" y="298" font-family="sans-serif" font-size="13" font-weight="bold" fill="#fff">${proj}</text><text x="32" y="324" font-family="sans-serif" font-size="12" fill="#e2e8f0">工種: ${trade}</text><text x="32" y="348" font-family="sans-serif" font-size="12" fill="#e2e8f0">箇所: ${loc}</text><text x="32" y="370" font-family="sans-serif" font-size="11" fill="#bbf7d0">撮影日: ${dt} ／ キャメルワークス(株)</text></svg>`;
+        return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+      };
+
+      const CO_STEPS = [
+        { k: "occurred", n: 1, label: "1. 追加変更発生", short: "発生", cls: "bg-slate-100 text-slate-700 border-slate-200" },
+        { k: "reviewing", n: 2, label: "2. 内容確認", short: "確認中", cls: "bg-slate-100 text-slate-800 border-slate-300" },
+        { k: "rfq_sent", n: 3, label: "3. 見積依頼", short: "見積依頼", cls: "bg-amber-50 text-amber-800 border-amber-200" },
+        { k: "quoted", n: 4, label: "4. 見積提出", short: "見積提出", cls: "bg-amber-100 text-amber-900 border-amber-300" },
+        { k: "client_approved", n: 5, label: "5. 施主承認", short: "施主承認", cls: "bg-sky-50 text-sky-800 border-sky-200" },
+        { k: "ordered", n: 6, label: "6. 発注", short: "発注済", cls: "bg-indigo-50 text-indigo-800 border-indigo-200" },
+        { k: "work_done", n: 7, label: "7. 施工完了", short: "施工完了", cls: "bg-teal-50 text-teal-800 border-teal-200" },
+        { k: "invoiced", n: 8, label: "8. 請求", short: "請求済", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+        { k: "paid", n: 9, label: "9. 入金完了", short: "入金完了", cls: "bg-emerald-100 text-emerald-900 border-emerald-300" },
+      ];
+      const coMeta = (k) => CO_STEPS.find((s) => s.k === k) || CO_STEPS[0];
+
+      // ---------- Initial Seed State ----------
+      function createInitialState() {
+        return {
+          role: "admin",
+          includeTax: false,
+          trades: [
+            { id: "tr_01", code: "01", name: "仮設工事", rfq: 45, quote: 30, decision: 25, order: 21, meeting: 7, final: 1 },
+            { id: "tr_03", code: "03", name: "基礎・コンクリート工事", rfq: 45, quote: 30, decision: 25, order: 21, meeting: 7, final: 1 },
+            { id: "tr_04", code: "04", name: "鉄骨工事", rfq: 60, quote: 45, decision: 35, order: 30, meeting: 10, final: 2 },
+            { id: "tr_05", code: "05", name: "屋根・外壁工事", rfq: 50, quote: 35, decision: 28, order: 21, meeting: 7, final: 1 },
+            { id: "tr_06", code: "06", name: "金属・建具工事", rfq: 50, quote: 35, decision: 28, order: 24, meeting: 7, final: 1 },
+            { id: "tr_08", code: "08", name: "内装仕上工事（LGS・PB・床）", rfq: 45, quote: 30, decision: 25, order: 21, meeting: 7, final: 1 },
+            { id: "tr_09", code: "09", name: "塗装工事", rfq: 35, quote: 25, decision: 20, order: 14, meeting: 7, final: 1 },
+            { id: "tr_11", code: "11", name: "電気設備工事", rfq: 45, quote: 30, decision: 25, order: 21, meeting: 7, final: 1 },
+            { id: "tr_12", code: "12", name: "給排水衛生・空調設備", rfq: 45, quote: 30, decision: 25, order: 21, meeting: 7, final: 1 },
+            { id: "tr_14", code: "14", name: "外構・サイン工事", rfq: 40, quote: 28, decision: 22, order: 18, meeting: 7, final: 1 },
+          ],
+          projects: [
+            { id: "prj_01", code: "CW-2026-001", name: "クスリのアオバ 柏の葉店 新築工事", address: "千葉県柏市若柴178-4", client: "株式会社アオバドラッグ開発部", designer: "アーキライン設計", type: "S造店舗新築", status: "in_progress", start: "2026-10-01", end: "2027-02-28", contract: 98000000, manager: "高橋 翔太", progress: 62, notes: "S造平屋920㎡。外壁ALC施工中。" },
+            { id: "prj_02", code: "CW-2026-002", name: "ブランジェリー森の丘 流山おおたかの森店 新築", address: "千葉県流山市おおたかの森西1-12-8", client: "株式会社モリノオカ・フーズ", designer: "スタジオK建築設計", type: "S造店舗新築", status: "in_progress", start: "2026-11-15", end: "2027-03-31", contract: 64500000, manager: "高橋 翔太", progress: 34, notes: "S造2F建。1月中旬に鉄骨建方予定。" },
+            { id: "prj_03", code: "CW-2026-003", name: "南青山セレクトショップ LUMINA 内装全面改修", address: "東京都港区南青山5-9-14 1F", client: "株式会社ルミナリテール", designer: "デザインオフィスN+1", type: "店舗内装改修", status: "in_progress", start: "2026-11-01", end: "2027-01-20", contract: 28400000, manager: "佐藤 健一", progress: 78, notes: "既存排水管腐食により追加工事発生中。" },
+            { id: "prj_04", code: "CW-2026-004", name: "つくば駅前メディカルクリニック 改修工事", address: "茨城県つくば市吾妻1-6-1 3F", client: "医療法人社団 蒼穹会", designer: "メディカル空間設計", type: "店舗内装改修", status: "contracted", start: "2027-01-15", end: "2027-04-15", contract: 42000000, manager: "高橋 翔太", progress: 10, notes: "1月着工予定。内装・電気相見積回収中。" },
+          ],
+          vendors: [
+            { id: "vnd_01", company: "株式会社東葛鉄工所", contact: "山本 剛", phone: "04-7122-4410", email: "yamamoto@tokatsu-steel.co.jp", trades: ["鉄骨工事", "金属・建具工事"], area: "千葉・茨城・東京", terms: "月末締め翌月末払い", invoice: "T1040001055211", license: "千葉県知事許可(般-5)第42188号 / Mグレード", quality: 5, speed: 4 },
+            { id: "vnd_02", company: "株式会社サンライズ基礎工業", contact: "伊藤 隆司", phone: "04-7188-9021", email: "ito@sunrise-kiso.co.jp", trades: ["基礎・コンクリート工事", "外構・サイン工事"], area: "千葉・茨城", terms: "月末締め翌月末払い", invoice: "T3040001089312", license: "千葉県知事許可(般-6)第50112号", quality: 4, speed: 5 },
+            { id: "vnd_03", company: "株式会社ケイ・インテリア", contact: "斉藤 健太", phone: "03-5620-7714", email: "saito@k-interior.jp", trades: ["内装仕上工事（LGS・PB・床）", "塗装工事"], area: "一都三県", terms: "20日締め翌月末払い", invoice: "T5010601033901", license: "東京都知事許可(般-5)第145809号", quality: 5, speed: 5 },
+            { id: "vnd_04", company: "有限会社柏内装サービス", contact: "松本 浩", phone: "04-7166-2031", email: "matsumoto@kashiwa-naiso.co.jp", trades: ["内装仕上工事（LGS・PB・床）"], area: "千葉・茨城・埼玉", terms: "月末締め翌月末払い", invoice: "T7040002011890", license: "千葉県知事許可(般-4)第38910号", quality: 4, speed: 4 },
+            { id: "vnd_05", company: "明和電設株式会社", contact: "木村 正樹", phone: "04-7144-8820", email: "kimura@meiwa-densetsu.co.jp", trades: ["電気設備工事", "給排水衛生・空調設備"], area: "千葉・東京・茨城", terms: "月末締め翌月末払い", invoice: "T2040001044720", license: "千葉県知事許可(特-6)第29011号", quality: 5, speed: 4 },
+            { id: "vnd_06", company: "株式会社アクア設備エンジニアリング", contact: "藤田 誠一", phone: "03-3690-5518", email: "fujita@aqua-setsubi.jp", trades: ["給排水衛生・空調設備"], area: "一都三県・茨城", terms: "月末締め翌々月10日払い", invoice: "T8011801022419", license: "東京都知事許可(般-5)第133402号", quality: 4, speed: 4 },
+            { id: "vnd_07", company: "株式会社関東外装システム", contact: "岡田 哲也", phone: "048-952-3319", email: "okada@kanto-gaiso.co.jp", trades: ["屋根・外壁工事", "仮設工事"], area: "一都三県・茨城", terms: "月末締め翌月末払い", invoice: "T9030001066510", license: "埼玉県知事許可(般-5)第67120号", quality: 4, speed: 5 },
+            { id: "vnd_08", company: "有限会社クラフト建装", contact: "井上 達也", phone: "03-6412-1190", email: "inoue@craft-kenso.jp", trades: ["金属・建具工事", "内装仕上工事（LGS・PB・床）"], area: "東京・神奈川・千葉", terms: "月末締め翌月末払い", invoice: "T6011002099412", license: "東京都知事許可(般-6)第152014号", quality: 5, speed: 3 },
+          ],
+          budgets: [
+            { id: "bdg_101", projectId: "prj_01", tradeId: "tr_01", name: "外部足場・仮囲い・仮設電気水道", alloc: 4200000, initial: 3400000, revised: 3400000, unordered: 0, billed: 3300000, paid: 3300000, notes: "完了済" },
+            { id: "bdg_102", projectId: "prj_01", tradeId: "tr_03", name: "基礎・土間コンクリート一式", alloc: 15800000, initial: 12600000, revised: 12800000, unordered: 0, billed: 12750000, paid: 9500000, notes: "残土処分増+20万" },
+            { id: "bdg_103", projectId: "prj_01", tradeId: "tr_04", name: "S造鉄骨製作・建方一式", alloc: 26500000, initial: 21800000, revised: 21800000, unordered: 0, billed: 21500000, paid: 15000000, notes: "建方完了" },
+            { id: "bdg_104", projectId: "prj_01", tradeId: "tr_05", name: "折板屋根・外壁ALCパネル一式", alloc: 14500000, initial: 11800000, revised: 11800000, unordered: 400000, billed: 5800000, paid: 0, notes: "シーリング残" },
+            { id: "bdg_105", projectId: "prj_01", tradeId: "tr_08", name: "店舗内装仕上（LGS・PB・床）", alloc: 12800000, initial: 10200000, revised: 10200000, unordered: 10100000, billed: 0, paid: 0, notes: "相見積比較中" },
+            { id: "bdg_106", projectId: "prj_01", tradeId: "tr_11", name: "電気設備・LED照明・キュービクル", alloc: 11200000, initial: 9100000, revised: 9100000, unordered: 0, billed: 4200000, paid: 0, notes: "先行配線中" },
+            { id: "bdg_107", projectId: "prj_01", tradeId: "tr_12", name: "給排水衛生・空調換気設備", alloc: 8200000, initial: 6600000, revised: 6600000, unordered: 6500000, billed: 0, paid: 0, notes: "承認待ち発注あり" },
+            { id: "bdg_108", projectId: "prj_01", tradeId: "tr_14", name: "駐車場舗装・外構一式", alloc: 4800000, initial: 3900000, revised: 3900000, unordered: 3900000, billed: 0, paid: 0, notes: "1月下旬着工" },
+            { id: "bdg_201", projectId: "prj_02", tradeId: "tr_03", name: "基礎・地中梁コンクリート", alloc: 11500000, initial: 9200000, revised: 9200000, unordered: 0, billed: 4600000, paid: 0, notes: "養生中" },
+            { id: "bdg_202", projectId: "prj_02", tradeId: "tr_04", name: "S造2F鉄骨製作・建方", alloc: 19500000, initial: 15800000, revised: 15800000, unordered: 0, billed: 7900000, paid: 0, notes: "工場製作中" },
+            { id: "bdg_203", projectId: "prj_02", tradeId: "tr_05", name: "屋根・外壁サイディング", alloc: 10200000, initial: 8200000, revised: 8200000, unordered: 8100000, billed: 0, paid: 0, notes: "発注承認待ち" },
+            { id: "bdg_204", projectId: "prj_02", tradeId: "tr_08", name: "店舗・厨房内装仕上", alloc: 11800000, initial: 9400000, revised: 9400000, unordered: 9400000, billed: 0, paid: 0, notes: "2月着工" },
+            { id: "bdg_205", projectId: "prj_02", tradeId: "tr_11", name: "電気・厨房動力・設備一式", alloc: 11500000, initial: 9200000, revised: 9200000, unordered: 9000000, billed: 0, paid: 0, notes: "見積依頼中" },
+            { id: "bdg_301", projectId: "prj_03", tradeId: "tr_08", name: "内装造作・床左官・塗装", alloc: 12600000, initial: 9800000, revised: 9800000, unordered: 0, billed: 7200000, paid: 4800000, notes: "仕上工程" },
+            { id: "bdg_302", projectId: "prj_03", tradeId: "tr_06", name: "フロントスチール建具・什器", alloc: 6800000, initial: 5200000, revised: 5200000, unordered: 0, billed: 5150000, paid: 0, notes: "取付完了" },
+            { id: "bdg_303", projectId: "prj_03", tradeId: "tr_11", name: "店舗照明・分電盤改修", alloc: 5400000, initial: 4200000, revised: 4200000, unordered: 350000, billed: 2000000, paid: 0, notes: "スポット追加" },
+            { id: "bdg_304", projectId: "prj_03", tradeId: "tr_12", name: "給排水配管切替・空調改修", alloc: 3600000, initial: 2700000, revised: 2700000, unordered: 450000, billed: 2950000, paid: 0, notes: "既存配管腐食で予算超過・追加見積中" },
+            { id: "bdg_401", projectId: "prj_04", tradeId: "tr_08", name: "間仕切LGS・遮音PB・医療床", alloc: 16800000, initial: 13400000, revised: 13400000, unordered: 13400000, billed: 0, paid: 0, notes: "相見積中" },
+            { id: "bdg_402", projectId: "prj_04", tradeId: "tr_11", name: "医療用電気・弱電配線", alloc: 11200000, initial: 8900000, revised: 8900000, unordered: 8900000, billed: 0, paid: 0, notes: "見積依頼中" },
+            { id: "bdg_403", projectId: "prj_04", tradeId: "tr_12", name: "給排水・医療ガス・換気空調", alloc: 14000000, initial: 11200000, revised: 11200000, unordered: 11200000, billed: 0, paid: 0, notes: "依頼前" },
+          ],
+          rfqs: [
+            { id: "rfq_01", projectId: "prj_01", tradeId: "tr_08", vendorId: "vnd_03", title: "柏の葉店 内装仕上工事（LGS・PB・床）", workStart: "2027-01-12", quoted: 9950000, status: "quoted", notes: "工期短縮提案あり・処分費込" },
+            { id: "rfq_02", projectId: "prj_01", tradeId: "tr_08", vendorId: "vnd_04", title: "柏の葉店 内装仕上工事（LGS・PB・床）", workStart: "2027-01-12", quoted: 9680000, status: "quoted", notes: "最安値。夜間割増は別途協議" },
+            { id: "rfq_03", projectId: "prj_01", tradeId: "tr_08", vendorId: "vnd_08", title: "柏の葉店 内装仕上工事（LGS・PB・床）", workStart: "2027-01-12", quoted: 10450000, status: "quoted", notes: "予算超過" },
+            { id: "rfq_05", projectId: "prj_04", tradeId: "tr_08", vendorId: "vnd_03", title: "つくばクリニック 内装LGS・遮音PB", workStart: "2027-01-20", quoted: null, status: "requested", notes: "回答期限迫る・要電話フォロー" },
+            { id: "rfq_06", projectId: "prj_04", tradeId: "tr_08", vendorId: "vnd_04", title: "つくばクリニック 内装LGS・遮音PB", workStart: "2027-01-20", quoted: 12900000, status: "quoted", notes: "遮音シート仕様" },
+            { id: "rfq_07", projectId: "prj_04", tradeId: "tr_11", vendorId: "vnd_05", title: "つくばクリニック 電気・弱電一式", workStart: "2027-01-18", quoted: null, status: "requested", notes: "見積回収待ち" },
+          ],
+          orders: [
+            { id: "po_01", number: "PO-2026-0001", projectId: "prj_01", budgetId: "bdg_101", tradeId: "tr_01", vendorId: "vnd_07", title: "柏の葉店 外部足場・仮囲い", amount: 3300000, orderDate: "2026-09-15", deliveryDate: "2027-02-15", terms: "月末締め翌月末払い", approval: "approved", approver: "佐藤 健一", ack: true, work: "completed" },
+            { id: "po_02", number: "PO-2026-0002", projectId: "prj_01", budgetId: "bdg_102", tradeId: "tr_03", vendorId: "vnd_02", title: "柏の葉店 基礎・土間コンクリート", amount: 12750000, orderDate: "2026-09-20", deliveryDate: "2026-11-20", terms: "月末締め翌月末払い", approval: "approved", approver: "佐藤 健一", ack: true, work: "inspected" },
+            { id: "po_03", number: "PO-2026-0003", projectId: "prj_01", budgetId: "bdg_103", tradeId: "tr_04", vendorId: "vnd_01", title: "柏の葉店 S造鉄骨製作・建方", amount: 21500000, orderDate: "2026-09-05", deliveryDate: "2026-12-10", terms: "月末締め翌月末払い", approval: "approved", approver: "佐藤 健一", ack: true, work: "completed" },
+            { id: "po_04", number: "PO-2026-0004", projectId: "prj_01", budgetId: "bdg_104", tradeId: "tr_05", vendorId: "vnd_07", title: "柏の葉店 折板屋根・外壁ALC", amount: 11200000, orderDate: "2026-11-10", deliveryDate: "2027-01-10", terms: "月末締め翌月末払い", approval: "approved", approver: "佐藤 健一", ack: false, work: "in_progress" },
+            { id: "po_05", number: "PO-2026-0005", projectId: "prj_01", budgetId: "bdg_106", tradeId: "tr_11", vendorId: "vnd_05", title: "柏の葉店 電気設備・LED照明", amount: 8950000, orderDate: "2026-11-22", deliveryDate: "2027-02-20", terms: "月末締め翌月末払い", approval: "approved", approver: "佐藤 健一", ack: true, work: "in_progress" },
+            { id: "po_06", number: "PO-2026-0006", projectId: "prj_01", budgetId: "bdg_107", tradeId: "tr_12", vendorId: "vnd_06", title: "柏の葉店 給排水・空調換気設備", amount: 6480000, orderDate: "2026-12-21", deliveryDate: "2027-02-20", terms: "月末締め翌々月10日払い", approval: "pending", approver: "", ack: false, work: "ordered" },
+            { id: "po_07", number: "PO-2026-0007", projectId: "prj_02", budgetId: "bdg_201", tradeId: "tr_03", vendorId: "vnd_02", title: "流山店 基礎コンクリート工事", amount: 9100000, orderDate: "2026-11-01", deliveryDate: "2026-12-25", terms: "月末締め翌月末払い", approval: "approved", approver: "佐藤 健一", ack: true, work: "in_progress" },
+            { id: "po_08", number: "PO-2026-0008", projectId: "prj_02", budgetId: "bdg_202", tradeId: "tr_04", vendorId: "vnd_01", title: "流山店 S造2F鉄骨製作・建方", amount: 15600000, orderDate: "2026-10-25", deliveryDate: "2027-01-20", terms: "月末締め翌月末払い", approval: "approved", approver: "佐藤 健一", ack: false, work: "in_progress" },
+            { id: "po_09", number: "PO-2026-0009", projectId: "prj_02", budgetId: "bdg_203", tradeId: "tr_05", vendorId: "vnd_07", title: "流山店 屋根・外壁工事", amount: 7980000, orderDate: "2026-12-22", deliveryDate: "2027-02-25", terms: "月末締め翌月末払い", approval: "pending", approver: "", ack: false, work: "ordered" },
+            { id: "po_10", number: "PO-2026-0010", projectId: "prj_03", budgetId: "bdg_301", tradeId: "tr_08", vendorId: "vnd_03", title: "南青山LUMINA 内装造作・塗装", amount: 9650000, orderDate: "2026-10-20", deliveryDate: "2027-01-15", terms: "20日締め翌月末払い", approval: "approved", approver: "佐藤 健一", ack: true, work: "in_progress" },
+            { id: "po_11", number: "PO-2026-0011", projectId: "prj_03", budgetId: "bdg_302", tradeId: "tr_06", vendorId: "vnd_08", title: "南青山LUMINA フロント建具・什器", amount: 5150000, orderDate: "2026-10-22", deliveryDate: "2027-01-10", terms: "月末締め翌月末払い", approval: "approved", approver: "佐藤 健一", ack: true, work: "completed" },
+            { id: "po_12", number: "PO-2026-0012", projectId: "prj_03", budgetId: "bdg_303", tradeId: "tr_11", vendorId: "vnd_05", title: "南青山LUMINA 店舗照明・電気改修", amount: 4050000, orderDate: "2026-10-28", deliveryDate: "2027-01-16", terms: "月末締め翌月末払い", approval: "approved", approver: "佐藤 健一", ack: true, work: "in_progress" },
+            { id: "po_13", number: "PO-2026-0013", projectId: "prj_03", budgetId: "bdg_304", tradeId: "tr_12", vendorId: "vnd_06", title: "南青山LUMINA 給排水・空調改修", amount: 2950000, orderDate: "2026-11-05", deliveryDate: "2027-01-12", terms: "月末締め翌々月10日払い", approval: "approved", approver: "佐藤 健一", ack: true, work: "in_progress" },
+          ],
+          changeOrders: [
+            { id: "co_01", number: "CO-2026-001", projectId: "prj_03", tradeId: "tr_12", title: "既存排水縦管の腐食に伴う全面更新工事", reason: "既存解体後に漏水跡・腐食を確認", source: "現場確認・緊急協議", status: "quoted", estSales: 980000, apprSales: null, estCost: 700000, date: "2026-12-10", budgetSynced: false, invoiceSynced: false },
+            { id: "co_02", number: "CO-2026-002", projectId: "prj_01", tradeId: "tr_14", title: "駐車場入口 自立ポールサイン基礎＆電源追加", reason: "施主開発部からの視認性向上要望", source: "定例打合せ", status: "client_approved", estSales: 1650000, apprSales: 1600000, estCost: 1180000, date: "2026-12-02", budgetSynced: true, invoiceSynced: false },
+            { id: "co_03", number: "CO-2026-003", projectId: "prj_01", tradeId: "tr_11", title: "バックヤード冷蔵什器用 専用200V電源3系統増設", reason: "什器レイアウト変更対応", source: "施主メール要望", status: "work_done", estSales: 480000, apprSales: 480000, estCost: 340000, date: "2026-11-25", budgetSynced: true, invoiceSynced: false },
+            { id: "co_04", number: "CO-2026-004", projectId: "prj_02", tradeId: "tr_12", title: "ベーカリー厨房 オーブン排気フード仕様変更", reason: "導入オーブン変更に伴う風量増", source: "設計変更", status: "rfq_sent", estSales: 1250000, apprSales: null, estCost: 920000, date: "2026-12-18", budgetSynced: false, invoiceSynced: false },
+          ],
+          bank: { name: "千葉銀行 柏支店（普通）", balance: 28400000, safety: 15000000, asOf: "2026-12-23" },
+          fixedCosts: [
+            { id: "fix_1", name: "役員報酬・社員給与・社会保険", amount: 1350000, active: true },
+            { id: "fix_2", name: "柏オフィス賃料・駐車場", amount: 185000, active: true },
+            { id: "fix_3", name: "社用車リース・燃料（2台）", amount: 145000, active: true },
+            { id: "fix_4", name: "請負賠償保険・顧問税理士・システム", amount: 220000, active: true },
+          ],
+          cashflows: [
+            { id: "cf_1", number: "INV-2026-0002", type: "inflow", projectId: "prj_01", party: "株式会社アオバドラッグ開発部", title: "柏の葉店 中間金（30%）", plannedDate: "2026-12-28", amount: 29400000, status: "billed" },
+            { id: "cf_2", number: "INV-2026-0003", type: "inflow", projectId: "prj_01", party: "株式会社アオバドラッグ開発部", title: "柏の葉店 竣工金（40%）", plannedDate: "2027-03-31", amount: 39200000, status: "planned" },
+            { id: "cf_3", number: "INV-2026-0005", type: "inflow", projectId: "prj_02", party: "株式会社モリノオカ・フーズ", title: "流山店 中間金（30%）", plannedDate: "2027-02-28", amount: 19350000, status: "planned" },
+            { id: "cf_4", number: "INV-2026-0006", type: "inflow", projectId: "prj_02", party: "株式会社モリノオカ・フーズ", title: "流山店 竣工金（40%）", plannedDate: "2027-04-30", amount: 25800000, status: "planned" },
+            { id: "cf_5", number: "INV-2026-0007", type: "inflow", projectId: "prj_03", party: "株式会社ルミナリテール", title: "南青山LUMINA 着手金（50%）", plannedDate: "2026-12-25", amount: 14200000, status: "billed" },
+            { id: "cf_6", number: "INV-2026-0008", type: "inflow", projectId: "prj_03", party: "株式会社ルミナリテール", title: "南青山LUMINA 竣工金（50%）", plannedDate: "2027-02-28", amount: 14200000, status: "planned" },
+            { id: "cf_7", number: "INV-2026-0009", type: "inflow", projectId: "prj_04", party: "医療法人社団 蒼穹会", title: "つくばクリニック 着手金（30%）", plannedDate: "2027-02-28", amount: 12600000, status: "planned" },
+            { id: "cf_8", number: "PAY-2026-0001", type: "outflow", projectId: "prj_01", party: "株式会社東葛鉄工所", title: "柏の葉店 鉄骨出来高払", plannedDate: "2026-12-28", amount: 15050000, status: "billed" },
+            { id: "cf_9", number: "PAY-2026-0002", type: "outflow", projectId: "prj_01", party: "株式会社サンライズ基礎工業", title: "柏の葉店 基礎残金払", plannedDate: "2026-12-28", amount: 3250000, status: "billed" },
+            { id: "cf_10", number: "PAY-2026-0003", type: "outflow", projectId: "prj_01", party: "株式会社関東外装システム", title: "柏の葉店 屋根・外壁ALC払", plannedDate: "2027-01-31", amount: 11200000, status: "planned" },
+            { id: "cf_11", number: "PAY-2026-0005", type: "outflow", projectId: "prj_02", party: "株式会社サンライズ基礎工業", title: "流山店 基礎コンクリート払", plannedDate: "2027-01-31", amount: 9100000, status: "planned" },
+            { id: "cf_12", number: "PAY-2026-0007", type: "outflow", projectId: "prj_03", party: "株式会社ケイ・インテリア", title: "南青山LUMINA 内装出来高払", plannedDate: "2027-01-31", amount: 9650000, status: "billed" },
+            { id: "cf_13", number: "PAY-2026-0008", type: "outflow", projectId: "prj_03", party: "有限会社クラフト建装", title: "南青山LUMINA 建具・什器払", plannedDate: "2027-01-31", amount: 5150000, status: "planned" },
+            { id: "cf_14", number: "PAY-2026-0004", type: "outflow", projectId: "prj_01", party: "明和電設株式会社", title: "柏の葉店 電気設備払", plannedDate: "2027-02-28", amount: 8950000, status: "planned" },
+            { id: "cf_15", number: "PAY-2026-0006", type: "outflow", projectId: "prj_02", party: "株式会社東葛鉄工所", title: "流山店 S造2F鉄骨払", plannedDate: "2027-02-28", amount: 15600000, status: "planned" },
+          ],
+          schedules: [
+            { id: "sch_1", projectId: "prj_01", tradeId: "tr_01", title: "仮囲い・仮設電気水道・墨出し", start: "2026-10-01", end: "2026-10-12", progress: 100, manDays: 18, pred: null },
+            { id: "sch_2", projectId: "prj_01", tradeId: "tr_03", title: "掘削・基礎配筋・基礎コンクリート", start: "2026-10-13", end: "2026-11-18", progress: 100, manDays: 95, pred: "sch_1" },
+            { id: "sch_3", projectId: "prj_01", tradeId: "tr_04", title: "S造鉄骨建方・本締め・超音波検査", start: "2026-11-19", end: "2026-12-10", progress: 100, manDays: 64, pred: "sch_2" },
+            { id: "sch_4", projectId: "prj_01", tradeId: "tr_05", title: "折板屋根・外壁ALCパネル・シーリング", start: "2026-12-11", end: "2027-01-11", progress: 70, manDays: 82, pred: "sch_3" },
+            { id: "sch_5", projectId: "prj_01", tradeId: "tr_08", title: "店舗内装仕上（LGS・PB・床）", start: "2027-01-12", end: "2027-02-10", progress: 0, manDays: 110, pred: "sch_4" },
+            { id: "sch_6", projectId: "prj_01", tradeId: "tr_14", title: "足場解体・外構舗装・引渡検査", start: "2027-02-11", end: "2027-02-28", progress: 0, manDays: 42, pred: "sch_5" },
+          ],
+          tasks: [
+            { id: "tsk_1", projectId: "prj_01", assignee: "高橋 翔太", title: "外壁ALC注文請書の回収督促（関東外装システム）", category: "発注管理", priority: "high", status: "todo", due: "2026-12-19" },
+            { id: "tsk_2", projectId: "prj_03", assignee: "佐藤 健一", title: "南青山LUMINA 既存配管腐食の追加変更見積を施主確認", category: "追加変更", priority: "high", status: "in_progress", due: "2026-12-22" },
+            { id: "tsk_3", projectId: "prj_01", assignee: "高橋 翔太", title: "柏の葉店 内装仕上の相見積比較・業者決定", category: "見積依頼", priority: "high", status: "in_progress", due: "2026-12-23" },
+            { id: "tsk_4", projectId: "prj_01", assignee: "佐藤 健一", title: "柏の葉店 給排水・空調設備の発注承認（PO-2026-0006）", category: "発注承認", priority: "high", status: "todo", due: "2026-12-23" },
+            { id: "tsk_5", projectId: "prj_04", assignee: "高橋 翔太", title: "つくばクリニック 電気・内装の未回収見積フォロー", category: "見積依頼", priority: "medium", status: "todo", due: "2026-12-24" },
+            { id: "tsk_6", projectId: "prj_01", assignee: "高橋 翔太", title: "鉄骨超音波探傷検査報告書の施主提出", category: "品質管理", priority: "low", status: "done", due: "2026-12-15" },
+          ],
+          meetings: [
+            {
+              id: "mtg_1",
+              projectId: "prj_03",
+              title: "南青山LUMINA 第4回現場定例（Plaud録音文字起こし）",
+              date: "2026-12-21",
+              summary: "フロント建具完了を確認。エントランス調光スポット6灯追加要望（概算42万円）と左官色見本手配を抽出。",
+              carriedOver: ["【前回引継ぎ】特注スポットライト器具のメーカー出荷日確定"],
+              actions: [
+                { id: "a1", title: "レジ背面左官仕上げの色見本を現場へ手配", assignee: "佐藤 健一", due: "2026-12-25", approved: false },
+                { id: "a2", title: "明和電設へ特注照明器具の最終納品日を確認", assignee: "高橋 翔太", due: "2026-12-24", approved: false },
+              ],
+              changes: [
+                { id: "c1", title: "エントランス ダクトレール1.5m延長＋調光スポット6灯追加", sales: 420000, cost: 290000, approved: false },
+              ],
+            },
+          ],
+          photos: [
+            { id: "pho_1", projectId: "prj_01", tradeId: "tr_03", location: "北側通り 基礎フーチング", phase: "before", date: "2026-10-14", caption: "掘削・砕石地業完了", comment: "所定根切り深さ・砕石転圧・防湿シート敷設を確認。地盤異常なし。", img: makePhotoSvg("#334155", "#475569", "CW-2026-001 柏の葉店", "基礎工事", "北側 基礎フーチング", "施工前", "2026-10-14") },
+            { id: "pho_2", projectId: "prj_01", tradeId: "tr_03", location: "北側通り 基礎フーチング", phase: "during", date: "2026-10-28", caption: "基礎配筋検査（D16/D10@200）", comment: "かぶり厚60mm以上・定着長さ確認。配筋検査合格。", img: makePhotoSvg("#1e3a5f", "#2b5876", "CW-2026-001 柏の葉店", "基礎工事", "北側 基礎フーチング", "施工中", "2026-10-28") },
+            { id: "pho_3", projectId: "prj_01", tradeId: "tr_03", location: "北側通り 基礎フーチング", phase: "after", date: "2026-11-16", caption: "基礎脱型・アンカーボルト検査", comment: "ジャンカ・ひび割れなし。通り芯誤差±2mm以内。", img: makePhotoSvg("#0f2540", "#1b4965", "CW-2026-001 柏の葉店", "基礎工事", "北側 基礎フーチング", "施工後", "2026-11-16") },
+            { id: "pho_4", projectId: "prj_01", tradeId: "tr_04", location: "売場中央 鉄骨柱梁接合部", phase: "during", date: "2026-11-28", caption: "S造鉄骨建方・高力ボルト本締め", comment: "ピンテール破断・マーキング確認済。建入れ精度1/1000以内。", img: makePhotoSvg("#1b3b6f", "#335c99", "CW-2026-001 柏の葉店", "鉄骨工事", "売場中央 柱梁接合部", "施工中", "2026-11-28") },
+            { id: "pho_5", projectId: "prj_03", tradeId: "tr_12", location: "バックヤード PS排水縦管", phase: "before", date: "2026-11-04", caption: "既存排水縦管 腐食確認（追加工事根拠）", comment: "既存解体後に継手腐食・漏水跡を確認。全面更新根拠写真。", img: makePhotoSvg("#5c2626", "#8c3b3b", "CW-2026-003 南青山LUMINA", "給排水設備", "PS排水縦管", "施工前", "2026-11-04") },
+            { id: "pho_6", projectId: "prj_03", tradeId: "tr_12", location: "バックヤード PS排水縦管", phase: "after", date: "2026-11-18", caption: "耐火二層管へ更新・満水試験合格", comment: "防露巻付・支持ピッチ確認および満水試験合格。", img: makePhotoSvg("#14532d", "#166534", "CW-2026-003 南青山LUMINA", "給排水設備", "PS排水縦管", "施工後", "2026-11-18") },
+          ],
+          logs: [
+            { id: "l1", time: "2026-12-22 15:40", user: "高橋 翔太", action: "CREATE", summary: "発注書 PO-2026-0006（アクア設備 ¥6,480,000）を承認申請" },
+            { id: "l2", time: "2026-12-22 09:10", user: "佐藤 健一", action: "APPROVE", summary: "発注書 PO-2026-0005（明和電設 ¥8,950,000）を承認し実行予算へ連動" },
+          ],
+          trash: [],
+        };
+      }
+
+      let state;
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        state = saved ? JSON.parse(saved) : createInitialState();
+      } catch {
+        state = createInitialState();
+      }
+
+      let ui = {
+        page: "dashboard",
+        mobileMenu: false,
+        search: "",
+        projectFilter: "all",
+        rfqTab: "list",
+        cfTab: "forecast",
+        aiTab: "meetings",
+        photoLedger: false,
+        editingBudgetCell: null,
+        coStatusFilter: "all",
+        taskTab: "open",
+        searchResults: [],
+        quoteResult: null,
+      };
+
+      const saveState = (auditAction, auditSummary) => {
+        if (auditAction && auditSummary) {
+          const userLabel = state.role === "admin" ? "佐藤 健一" : state.role === "manager" ? "高橋 翔太" : "鈴木 美咲";
+          state.logs.unshift({ id: uid("log"), time: `${todayStr()} ${new Date().toTimeString().slice(0, 5)}`, user: userLabel, action: auditAction, summary: auditSummary });
+          state.logs = state.logs.slice(0, 80);
+        }
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+        render();
+      };
+
+      const toast = (msg, type = "ok") => {
+        const root = document.getElementById("toast-root");
+        const el = document.createElement("div");
+        el.className = `rounded-lg px-4 py-2.5 text-xs font-semibold shadow-lg transition ${
+          type === "err" ? "bg-rose-600 text-white" : "bg-[#0F2540] text-white"
+        }`;
+        el.textContent = msg;
+        root.appendChild(el);
+        setTimeout(() => el.remove(), 3200);
+      };
+
+      // ---------- Derived Computations ----------
+      const getProject = (id) => state.projects.find((p) => p.id === id);
+      const getTrade = (id) => state.trades.find((t) => t.id === id);
+      const getVendor = (id) => state.vendors.find((v) => v.id === id);
+
+      const orderedForBudget = (bdgId) =>
+        state.orders
+          .filter((o) => o.budgetId === bdgId && o.approval === "approved")
+          .reduce((s, o) => s + o.amount, 0);
+
+      const projectFinancials = (prj) => {
+        const bs = state.budgets.filter((b) => b.projectId === prj.id);
+        const revised = bs.reduce((s, b) => s + b.revised, 0);
+        const ordered = state.orders
+          .filter((o) => o.projectId === prj.id && o.approval === "approved")
+          .reduce((s, o) => s + o.amount, 0);
+        const unordered = bs.reduce((s, b) => s + b.unordered, 0);
+        const forecastCost = ordered + unordered;
+        const profit = prj.contract - forecastCost;
+        const margin = prj.contract > 0 ? (profit / prj.contract) * 100 : 0;
+        const overrun = Math.max(0, forecastCost - revised);
+        return { revised, ordered, unordered, forecastCost, profit, margin, overrun };
+      };
+
+      const compute12mCashflow = () => {
+        const months = ["2026-12", "2027-01", "2027-02", "2027-03", "2027-04", "2027-05", "2027-06", "2027-07", "2027-08", "2027-09", "2027-10", "2027-11"];
+        const fixedTotal = state.fixedCosts.filter((f) => f.active).reduce((s, f) => s + f.amount, 0);
+        let bal = state.bank.balance;
+        const rows = months.map((ym) => {
+          const open = bal;
+          const inflow = state.cashflows.filter((c) => c.type === "inflow" && c.plannedDate.startsWith(ym) && c.status !== "settled").reduce((s, c) => s + c.amount, 0);
+          const outflow = state.cashflows.filter((c) => c.type === "outflow" && c.plannedDate.startsWith(ym) && c.status !== "settled").reduce((s, c) => s + c.amount, 0);
+          const net = inflow - outflow - fixedTotal;
+          const close = open + net;
+          bal = close;
+          return { ym, open, inflow, outflow, fixed: fixedTotal, net, close, shortfall: close < 0, warn: close < state.bank.safety };
+        });
+        const minBal = rows.reduce((m, r) => (r.close < m ? r.close : m), state.bank.balance);
+        return { rows, fixedTotal, minBal, warnMonths: rows.filter((r) => r.warn).map((r) => r.ym) };
+      };
+
+      const computeAlerts = () => {
+        const list = [];
+        const cf = compute12mCashflow();
+        if (cf.warnMonths.length > 0) {
+          list.push({ sev: "warn", cat: "資金安全ライン割れ", title: `${cf.warnMonths.join("・")} に安全ライン下回り見込`, detail: `最低残高 ${fmtYen(cf.minBal)}（安全ライン ${fmtYen(state.bank.safety)}）`, page: "cashflow" });
+        }
+        state.budgets.forEach((b) => {
+          const ord = orderedForBudget(b.id);
+          const over = ord + b.unordered - b.revised;
+          if (over > 0) {
+            const p = getProject(b.projectId);
+            list.push({ sev: "crit", cat: "予算超過", title: `${p?.name || ""}（${b.name}）`, detail: `実行予算を ${fmtYen(over, state.includeTax)} 超過見込`, page: "budgets" });
+          }
+        });
+        state.changeOrders.filter((c) => c.status === "work_done" && !c.invoiceSynced).forEach((c) => {
+          list.push({ sev: "crit", cat: "追加工事未請求", title: `${c.number} ${c.title}`, detail: `施工完了済 ${fmtYen(c.apprSales ?? c.estSales, state.includeTax)} — 請求書発行要`, page: "change-orders" });
+        });
+        state.tasks.filter((t) => t.status !== "done" && t.due < todayStr()).forEach((t) => {
+          list.push({ sev: "crit", cat: "期限超過タスク", title: t.title, detail: `期限 ${t.due} ／ 担当 ${t.assignee}`, page: "tasks" });
+        });
+        state.orders.filter((o) => o.approval === "pending").forEach((o) => {
+          list.push({ sev: "warn", cat: "発注承認待ち", title: `${o.number} ${o.title}`, detail: `${getVendor(o.vendorId)?.company || ""} / ${fmtYen(o.amount, state.includeTax)}`, page: "orders" });
+        });
+        state.orders.filter((o) => o.approval === "approved" && !o.ack).forEach((o) => {
+          list.push({ sev: "warn", cat: "注文請書未回収", title: `${o.number} ${getVendor(o.vendorId)?.company || ""}`, detail: `発注日 ${o.orderDate}`, page: "orders" });
+        });
+        return list;
+      };
+
+      const NAV = [
+        { k: "dashboard", label: "ダッシュボード", short: "ホーム" },
+        { k: "projects", label: "案件・現場管理", short: "案件" },
+        { k: "schedule", label: "工程ガントチャート", short: "工程" },
+        { k: "budgets", label: "実行予算・原価(Excel)", short: "予算" },
+        { k: "rfqs", label: "見積依頼・相見積", short: "見積" },
+        { k: "orders", label: "発注管理・承認", short: "発注" },
+        { k: "change-orders", label: "追加変更工事(9段階)", short: "追加工事" },
+        { k: "cashflow", label: "請求・支払・資金繰り", short: "資金繰り" },
+        { k: "vendors", label: "協力業者管理", short: "業者" },
+        { k: "tasks", label: "タスク管理", short: "タスク" },
+        { k: "ai", label: "AI議事録・見積・拾い", short: "AIハブ" },
+        { k: "photos", label: "工事写真・台帳", short: "写真" },
+        { k: "settings", label: "設定・監査・復元", short: "設定" },
+      ];
+
+      // ---------- Page Renderers ----------
+      function renderDashboard() {
+        const incl = state.includeTax;
+        const alerts = computeAlerts();
+        const cf = compute12mCashflow();
+        const totalContract = state.projects.reduce((s, p) => s + p.contract, 0);
+        const totalProfit = state.projects.reduce((s, p) => s + projectFinancials(p).profit, 0);
+        const avgMargin = totalContract > 0 ? (totalProfit / totalContract) * 100 : 0;
+        const pendingOrders = state.orders.filter((o) => o.approval === "pending").length;
+        const openTasks = state.tasks.filter((t) => t.status !== "done" && t.due <= todayStr());
+        const maxBal = Math.max(...cf.rows.slice(0, 6).map((r) => Math.max(r.close, r.inflow, 1)));
+
+        return `
+          <div class="space-y-5">
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+                <div class="text-xs font-semibold text-slate-500">稼働現場 / 総請負金額</div>
+                <div class="tabular-nums mt-1.5 text-2xl font-bold text-[#0F2540]">${fmtYen(totalContract, incl)}</div>
+                <div class="mt-1 text-xs text-slate-500">管理現場 ${state.projects.length} 件</div>
+              </div>
+              <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+                <div class="text-xs font-semibold text-slate-500">全社 最終予測粗利（率）</div>
+                <div class="tabular-nums mt-1.5 flex items-baseline gap-2">
+                  <span class="text-2xl font-bold text-emerald-700">${fmtYen(totalProfit, incl)}</span>
+                  <span class="rounded bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700">${fmtPct(avgMargin)}</span>
+                </div>
+                <div class="mt-1 text-xs text-slate-500">承認発注＋未発注見込から自動算出</div>
+              </div>
+              <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+                <div class="text-xs font-semibold text-slate-500">発注承認待ち / 追加工事</div>
+                <div class="tabular-nums mt-1.5 text-2xl font-bold text-[#0F2540]">${pendingOrders}件 <span class="text-xs font-normal text-slate-500">承認待ち</span></div>
+                <div class="mt-1 text-xs text-amber-700">追加工事 ${state.changeOrders.length} 件追跡中</div>
+              </div>
+              <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+                <div class="text-xs font-semibold text-slate-500">銀行残高 / 12ヶ月最低予測</div>
+                <div class="tabular-nums mt-1.5 text-2xl font-bold ${cf.minBal < state.bank.safety ? "text-amber-700" : "text-[#0F2540]"}">${fmtYen(state.bank.balance)}</div>
+                <div class="tabular-nums mt-1 text-xs text-slate-500">最低予測: ${fmtYen(cf.minBal)}</div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 gap-5 xl:grid-cols-12">
+              <div class="rounded-xl border border-slate-200 bg-white shadow-xs xl:col-span-7">
+                <div class="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+                  <h2 class="text-sm font-bold text-[#0F2540]">経営・現場アラート（自動検知 ${alerts.length}件）</h2>
+                  <span class="text-xs text-slate-500">クリックで該当画面へ</span>
+                </div>
+                <div class="divide-y divide-slate-100">
+                  ${alerts.slice(0, 6).map((a) => `
+                    <button data-nav="${a.page}" class="flex w-full items-start justify-between gap-2 px-4 py-3 text-left text-xs hover:bg-slate-50">
+                      <div>
+                        <span class="inline-block rounded px-1.5 py-0.5 text-xs font-bold ${a.sev === "crit" ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-800"}">${esc(a.cat)}</span>
+                        <span class="ml-1.5 font-bold text-slate-900">${esc(a.title)}</span>
+                        <div class="mt-0.5 text-slate-600">${esc(a.detail)}</div>
+                      </div>
+                      <span class="shrink-0 font-bold text-[#1B3B6F]">→</span>
+                    </button>
+                  `).join("") || `<div class="p-6 text-center text-xs text-slate-500">アラートはありません</div>`}
+                </div>
+              </div>
+
+              <div class="rounded-xl border border-slate-200 bg-white shadow-xs xl:col-span-5">
+                <div class="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+                  <h2 class="text-sm font-bold text-[#0F2540]">本日・期限超過タスク（ワンタップ完了）</h2>
+                  <button data-nav="tasks" class="text-xs font-semibold text-[#1B3B6F] hover:underline">一覧 →</button>
+                </div>
+                <div class="divide-y divide-slate-100">
+                  ${openTasks.map((t) => `
+                    <div class="flex items-start gap-2.5 px-4 py-3 text-xs">
+                      <button data-toggle-task="${t.id}" class="mt-0.5 h-5 w-5 shrink-0 rounded-full border-2 border-slate-400 hover:border-emerald-600" title="完了"></button>
+                      <div class="min-w-0 flex-1">
+                        <span class="rounded px-1.5 py-0.5 text-xs font-bold ${t.due < todayStr() ? "bg-rose-100 text-rose-700" : "bg-sky-100 text-sky-800"}">${t.due < todayStr() ? "超過 " + t.due : "本日"}</span>
+                        <div class="mt-1 font-semibold text-slate-900">${esc(t.title)}</div>
+                        <div class="text-slate-500">${esc(getProject(t.projectId)?.name || "全社")} ／ ${esc(t.assignee)}</div>
+                      </div>
+                    </div>
+                  `).join("") || `<div class="p-6 text-center text-xs text-slate-500">本日・超過タスクはありません</div>`}
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 gap-5 xl:grid-cols-12">
+              <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs xl:col-span-8">
+                <div class="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+                  <h2 class="text-sm font-bold text-[#0F2540]">全現場 進捗・原価・粗利サマリ</h2>
+                  <button data-nav="budgets" class="text-xs font-semibold text-[#1B3B6F] hover:underline">実行予算表 →</button>
+                </div>
+                <div class="overflow-x-auto">
+                  <table class="w-full min-w-[660px] text-left text-xs">
+                    <thead><tr class="border-b border-slate-200 bg-slate-50 text-slate-600"><th class="px-4 py-2.5">現場</th><th class="px-2 py-2.5">進捗</th><th class="px-2 py-2.5 text-right">契約金額</th><th class="px-2 py-2.5 text-right">予測原価</th><th class="px-4 py-2.5 text-right">予測粗利(率)</th></tr></thead>
+                    <tbody class="divide-y divide-slate-100">
+                      ${state.projects.map((p) => {
+                        const f = projectFinancials(p);
+                        return `<tr class="hover:bg-slate-50">
+                          <td class="px-4 py-2.5"><div class="font-bold text-[#0F2540]">${esc(p.name)}</div><div class="text-slate-500">${esc(p.code)} ／ ${esc(p.client)}</div></td>
+                          <td class="px-2 py-2.5 tabular-nums"><div class="h-1.5 w-16 rounded-full bg-slate-200"><div class="h-full rounded-full bg-[#1B3B6F]" style="width:${p.progress}%"></div></div><span class="font-semibold">${p.progress}%</span></td>
+                          <td class="px-2 py-2.5 text-right tabular-nums font-semibold">${fmtYen(p.contract, incl)}</td>
+                          <td class="px-2 py-2.5 text-right tabular-nums ${f.overrun > 0 ? "font-bold text-rose-600" : ""}">${fmtYen(f.forecastCost, incl)}${f.overrun > 0 ? `<div class="text-rose-600">超過+${fmtYen(f.overrun, incl)}</div>` : ""}</td>
+                          <td class="px-4 py-2.5 text-right tabular-nums font-bold text-emerald-700">${fmtYen(f.profit, incl)} (${fmtPct(f.margin)})</td>
+                        </tr>`;
+                      }).join("")}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs xl:col-span-4">
+                <div class="flex items-center justify-between">
+                  <h2 class="text-sm font-bold text-[#0F2540]">6ヶ月 資金残高予測</h2>
+                  <button data-nav="cashflow" class="text-xs font-semibold text-[#1B3B6F] hover:underline">12ヶ月表 →</button>
+                </div>
+                <div class="mt-4 flex h-40 items-end gap-2">
+                  ${cf.rows.slice(0, 6).map((r) => {
+                    const h = Math.max(10, Math.round((Math.max(0, r.close) / maxBal) * 125));
+                    return `<div class="flex flex-1 flex-col items-center gap-1">
+                      <span class="tabular-nums text-xs font-bold text-slate-600">${Math.round(r.close / 10000)}万</span>
+                      <div class="w-6 rounded-t ${r.warn ? "bg-amber-500" : "bg-[#1B3B6F]"}" style="height:${h}px"></div>
+                      <span class="tabular-nums text-xs text-slate-500">${r.ym.slice(5)}月</span>
+                    </div>`;
+                  }).join("")}
+                </div>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      function renderProjects() {
+        const incl = state.includeTax;
+        const q = ui.search.toLowerCase();
+        const rows = state.projects.filter((p) => !q || p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q) || p.client.toLowerCase().includes(q));
+        return `
+          <div class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5">
+              <input id="prj-search" value="${esc(ui.search)}" placeholder="案件番号・工事名・施主で検索..." class="w-full max-w-xs rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <button data-open-modal="new-project" class="rounded-lg bg-[#0F2540] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1B3B6F]">＋ 新規案件登録（テンプレート連動）</button>
+            </div>
+            <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+              <div class="overflow-x-auto">
+                <table class="w-full min-w-[820px] text-left text-xs">
+                  <thead><tr class="border-b border-slate-200 bg-slate-50 text-slate-600"><th class="px-4 py-3">案件番号 / 工事名 / 住所</th><th class="px-3 py-3">発注者 / 設計者</th><th class="px-3 py-3">工期 / 進捗</th><th class="px-3 py-3 text-right">契約金額</th><th class="px-3 py-3 text-right">予測粗利(率)</th><th class="px-4 py-3 text-right">操作</th></tr></thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${rows.map((p) => {
+                      const f = projectFinancials(p);
+                      return `<tr class="hover:bg-slate-50">
+                        <td class="px-4 py-3"><span class="rounded bg-slate-100 px-1.5 py-0.5 font-bold text-[#0F2540]">${esc(p.code)}</span> <span class="font-bold text-slate-900">${esc(p.name)}</span><div class="mt-0.5 text-slate-500">${esc(p.address)} ／ ${esc(p.type)}</div></td>
+                        <td class="px-3 py-3"><div class="font-medium">${esc(p.client)}</div><div class="text-slate-500">設計: ${esc(p.designer)}</div></td>
+                        <td class="px-3 py-3 tabular-nums">${esc(p.start)}〜${esc(p.end)}<div class="mt-1 font-bold text-[#1B3B6F]">進捗 ${p.progress}%</div></td>
+                        <td class="px-3 py-3 text-right tabular-nums font-bold">${fmtYen(p.contract, incl)}</td>
+                        <td class="px-3 py-3 text-right tabular-nums font-bold text-emerald-700">${fmtYen(f.profit, incl)} (${fmtPct(f.margin)})</td>
+                        <td class="px-4 py-3 text-right">
+                          <button data-jump-budget="${p.id}" class="rounded border border-slate-300 px-2 py-1 font-semibold hover:bg-slate-100">実行予算</button>
+                          <button data-del-project="${p.id}" class="ml-1 rounded border border-rose-200 px-2 py-1 text-rose-600 hover:bg-rose-50">削除</button>
+                        </td>
+                      </tr>`;
+                    }).join("")}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      function renderSchedule() {
+        const pid = ui.projectFilter === "all" ? "prj_01" : ui.projectFilter;
+        const list = state.schedules.filter((s) => s.projectId === pid);
+        const minS = list.length ? list.reduce((m, x) => (x.start < m ? x.start : m), list[0].start) : "2026-10-01";
+        const maxE = list.length ? list.reduce((m, x) => (x.end > m ? x.end : m), list[0].end) : "2027-02-28";
+        const span = Math.max(40, diffDays(minS, maxE) + 4);
+        const totalMan = list.reduce((s, x) => s + x.manDays, 0);
+
+        return `
+          <div class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+              <div class="flex flex-wrap items-center gap-2">
+                <select id="sch-prj" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-bold text-[#0F2540]">
+                  ${state.projects.map((p) => `<option value="${p.id}" ${p.id === pid ? "selected" : ""}>${esc(p.code)} ${esc(p.name)}</option>`).join("")}
+                </select>
+                <span class="font-semibold text-slate-600">延べ必要人工: <strong class="tabular-nums text-[#0F2540]">${totalMan}人工</strong></span>
+              </div>
+              <div class="flex gap-2">
+                <button data-apply-sch-tpl="${pid}" class="rounded-lg border border-[#0F2540] px-3 py-1.5 font-semibold text-[#0F2540] hover:bg-slate-50">テンプレート工程を追加</button>
+                <button onclick="window.print()" class="rounded-lg bg-[#0F2540] px-3 py-1.5 font-semibold text-white">工程表PDF印刷</button>
+              </div>
+            </div>
+            <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+              <div class="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-600">※ 各工程の「◀-3日 / +3日▶」を押すと、依存関係のある後続工程の日程が自動で再計算（カスケード移動）されます。</div>
+              <div class="overflow-x-auto">
+                <table class="w-full min-w-[820px] text-left text-xs">
+                  <thead><tr class="bg-[#0F2540] text-white"><th class="w-60 px-3 py-2.5">工程名</th><th class="w-40 px-2 py-2.5">日程調整</th><th class="w-16 px-2 py-2.5 text-center">人工</th><th class="px-3 py-2.5">ガントチャート (${minS} 〜 ${maxE})</th></tr></thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${list.map((it) => {
+                      const off = Math.round((new Date(it.start + "T00:00:00Z") - new Date(minS + "T00:00:00Z")) / 86400000);
+                      const dur = diffDays(it.start, it.end);
+                      const left = Math.max(0, (off / span) * 100);
+                      const w = Math.max(3, (dur / span) * 100);
+                      return `<tr>
+                        <td class="border-r border-slate-100 px-3 py-2.5"><div class="font-bold text-slate-900">${it.pred ? "↳ " : ""}${esc(it.title)}</div><div class="text-slate-500">進捗 ${it.progress}%</div></td>
+                        <td class="border-r border-slate-100 px-2 py-2.5 tabular-nums"><div>${it.start.slice(5)}〜${it.end.slice(5)} (${dur}日)</div><div class="mt-1 flex gap-1"><button data-shift-sch="${it.id}:-3" class="rounded border border-slate-300 px-1.5 py-0.5 hover:bg-slate-100">◀-3日</button><button data-shift-sch="${it.id}:3" class="rounded border border-slate-300 px-1.5 py-0.5 hover:bg-slate-100">+3日▶</button></div></td>
+                        <td class="border-r border-slate-100 px-2 py-2.5 text-center tabular-nums font-bold">${it.manDays}</td>
+                        <td class="px-3 py-2.5"><div class="relative h-6 w-full rounded bg-slate-100"><div class="absolute top-1 bottom-1 rounded ${it.progress === 100 ? "bg-emerald-600" : "bg-[#1B3B6F]"}" style="left:${left}%;width:${Math.min(100 - left, w)}%"></div></div></td>
+                      </tr>`;
+                    }).join("") || `<tr><td colspan="4" class="p-8 text-center text-slate-500">上の「テンプレート工程を追加」ボタンで工程表を一括生成できます。</td></tr>`}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      function renderBudgets() {
+        const incl = state.includeTax;
+        const rows = state.budgets.filter((b) => ui.projectFilter === "all" || b.projectId === ui.projectFilter);
+        let sumAlloc = 0, sumRev = 0, sumOrd = 0, sumUnord = 0, sumFc = 0, sumOver = 0;
+        const trHtml = rows.map((b) => {
+          const ord = orderedForBudget(b.id);
+          const fc = ord + b.unordered;
+          const prof = b.alloc - fc;
+          const over = Math.max(0, fc - b.revised);
+          sumAlloc += b.alloc; sumRev += b.revised; sumOrd += ord; sumUnord += b.unordered; sumFc += fc; sumOver += over;
+          const cell = (field, val) => {
+            if (ui.editingBudgetCell && ui.editingBudgetCell.id === b.id && ui.editingBudgetCell.field === field) {
+              return `<input id="inline-bdg-input" type="number" value="${val}" class="w-24 rounded border-2 border-[#1B3B6F] px-1.5 py-0.5 text-right tabular-nums font-bold" />`;
+            }
+            return `<button data-edit-bdg="${b.id}:${field}" class="w-full rounded px-1.5 py-1 text-right tabular-nums hover:bg-sky-50">${fmtYen(val, incl, false)}</button>`;
+          };
+          return `<tr class="${over > 0 ? "bg-rose-50/80" : "hover:bg-slate-50"}">
+            <td class="border-r border-slate-100 px-3 py-2"><span class="rounded bg-slate-100 px-1 py-0.5 font-bold text-[#0F2540]">${esc(getTrade(b.tradeId)?.name || "")}</span><div class="mt-0.5 font-semibold">${esc(b.name)}</div></td>
+            <td class="border-r border-slate-100 px-1.5 py-1">${cell("alloc", b.alloc)}</td>
+            <td class="border-r border-slate-100 px-1.5 py-1">${cell("revised", b.revised)}</td>
+            <td class="border-r border-slate-100 bg-sky-50/50 px-2.5 py-2 text-right tabular-nums font-bold text-[#1B3B6F]">${fmtYen(ord, incl, false)}</td>
+            <td class="border-r border-slate-100 px-1.5 py-1">${cell("unordered", b.unordered)}</td>
+            <td class="border-r border-slate-100 px-2.5 py-2 text-right tabular-nums font-bold">${fmtYen(fc, incl, false)}</td>
+            <td class="border-r border-slate-100 px-2.5 py-2 text-right tabular-nums font-bold ${prof < 0 ? "text-rose-600" : "text-emerald-700"}">${fmtYen(prof, incl, false)}</td>
+            <td class="px-2.5 py-2 text-right tabular-nums font-bold text-rose-600">${over > 0 ? "+" + fmtYen(over, incl, false) : "—"}</td>
+          </tr>`;
+        }).join("");
+
+        return `
+          <div class="space-y-4">
+            ${sumOver > 0 ? `<div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-800">⚠ 予算超過アラート：合計 ${fmtYen(sumOver, incl)} の超過見込があります（赤ハイライト行）。</div>` : ""}
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+              <div class="flex flex-wrap items-center gap-2">
+                <select id="global-prj-filter" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-bold text-[#0F2540]">
+                  <option value="all" ${ui.projectFilter === "all" ? "selected" : ""}>すべての現場</option>
+                  ${state.projects.map((p) => `<option value="${p.id}" ${ui.projectFilter === p.id ? "selected" : ""}>${esc(p.code)} ${esc(p.name)}</option>`).join("")}
+                </select>
+                <span class="text-slate-500">※ 金額セルをクリック→EnterでExcelのように直接保存できます</span>
+              </div>
+              <div class="flex gap-2">
+                <button data-open-modal="paste-budget" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold hover:bg-slate-50">Excel一括貼付</button>
+                <button data-export-csv="budgets" class="rounded-lg bg-[#0F2540] px-3 py-1.5 font-semibold text-white">CSV出力</button>
+              </div>
+            </div>
+            <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+              <div class="overflow-x-auto">
+                <table class="w-full min-w-[960px] border-collapse text-left text-xs">
+                  <thead><tr class="bg-[#0F2540] text-white"><th class="px-3 py-2.5">工種 / 明細</th><th class="px-2 py-2.5 text-right">請負配賦</th><th class="px-2 py-2.5 text-right">変更実行予算</th><th class="bg-[#1B3B6F] px-2 py-2.5 text-right">発注済(自動連動)</th><th class="px-2 py-2.5 text-right">未発注見込</th><th class="px-2 py-2.5 text-right">最終予測原価</th><th class="px-2 py-2.5 text-right">予測粗利</th><th class="px-2 py-2.5 text-right">予算超過</th></tr></thead>
+                  <tbody class="divide-y divide-slate-100">${trHtml}</tbody>
+                  <tfoot><tr class="border-t-2 border-slate-300 bg-slate-100 font-bold text-[#0F2540]"><td class="px-3 py-2.5">合計（${rows.length}件）</td><td class="px-2.5 py-2.5 text-right tabular-nums">${fmtYen(sumAlloc, incl, false)}</td><td class="px-2.5 py-2.5 text-right tabular-nums">${fmtYen(sumRev, incl, false)}</td><td class="px-2.5 py-2.5 text-right tabular-nums text-[#1B3B6F]">${fmtYen(sumOrd, incl, false)}</td><td class="px-2.5 py-2.5 text-right tabular-nums">${fmtYen(sumUnord, incl, false)}</td><td class="px-2.5 py-2.5 text-right tabular-nums">${fmtYen(sumFc, incl, false)}</td><td class="px-2.5 py-2.5 text-right tabular-nums text-emerald-700">${fmtYen(sumAlloc - sumFc, incl, false)}</td><td class="px-2.5 py-2.5 text-right tabular-nums text-rose-600">${sumOver > 0 ? "+" + fmtYen(sumOver, incl, false) : "—"}</td></tr></tfoot>
+                </table>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      function renderRfqs() {
+        const incl = state.includeTax;
+        const groups = {};
+        state.rfqs.forEach((r) => {
+          const k = `${r.projectId}__${r.tradeId}`;
+          if (!groups[k]) groups[k] = [];
+          groups[k].push(r);
+        });
+
+        return `
+          <div class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+              <div class="inline-flex rounded-lg bg-slate-100 p-0.5 font-semibold">
+                <button data-rfq-tab="list" class="rounded-md px-3 py-1.5 ${ui.rfqTab === "list" ? "bg-[#0F2540] text-white" : "text-slate-600"}">見積依頼＆自動逆算</button>
+                <button data-rfq-tab="compare" class="rounded-md px-3 py-1.5 ${ui.rfqTab === "compare" ? "bg-[#0F2540] text-white" : "text-slate-600"}">相見積比較表</button>
+              </div>
+              <button data-open-modal="new-rfq" class="rounded-lg bg-[#0F2540] px-4 py-2 font-semibold text-white hover:bg-[#1B3B6F]">＋ 見積依頼作成（自動逆算）</button>
+            </div>
+            ${ui.rfqTab === "list" ? `
+              <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+                <div class="overflow-x-auto">
+                  <table class="w-full min-w-[920px] text-left text-xs">
+                    <thead><tr class="border-b border-slate-200 bg-slate-50 text-slate-600"><th class="px-4 py-3">現場 / 工種 / 業者</th><th class="px-2 py-3">施工開始</th><th class="px-2 py-3">自動逆算スケジュール (依頼→回答→発注)</th><th class="px-3 py-3 text-right">回答金額</th><th class="px-4 py-3 text-right">アクション</th></tr></thead>
+                    <tbody class="divide-y divide-slate-100">
+                      ${state.rfqs.map((r) => {
+                        const tr = getTrade(r.tradeId) || { rfq: 45, quote: 30, order: 21 };
+                        return `<tr class="hover:bg-slate-50">
+                          <td class="px-4 py-3"><span class="rounded bg-slate-100 px-1.5 py-0.5 font-bold text-[#0F2540]">${esc(tr.name || "")}</span> <span class="font-bold">${esc(getVendor(r.vendorId)?.company || "")}</span><div class="text-slate-500">${esc(getProject(r.projectId)?.name || "")}</div></td>
+                          <td class="px-2 py-3 tabular-nums font-bold text-[#0F2540]">${r.workStart}</td>
+                          <td class="px-2 py-3 tabular-nums"><span class="rounded bg-slate-100 px-1.5 py-0.5">依頼 ${addDays(r.workStart, -tr.rfq).slice(5)}</span> <span class="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800">回答 ${addDays(r.workStart, -tr.quote).slice(5)}</span> <span class="rounded bg-rose-50 px-1.5 py-0.5 font-bold text-rose-700">発注 ${addDays(r.workStart, -tr.order).slice(5)}</span></td>
+                          <td class="px-3 py-3 text-right tabular-nums font-bold">${r.quoted ? fmtYen(r.quoted, incl) : `<button data-input-quote="${r.id}" class="text-[#1B3B6F] underline">金額入力</button>`}</td>
+                          <td class="px-4 py-3 text-right">${r.quoted && r.status !== "selected" ? `<button data-rfq-to-po="${r.id}" class="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700">採用→発注書作成</button>` : `<span class="rounded bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">${r.status === "selected" ? "採用・発注済" : r.status}</span>`}</td>
+                        </tr>`;
+                      }).join("")}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ` : `
+              <div class="space-y-4">
+                ${Object.values(groups).map((g) => {
+                  const p = getProject(g[0].projectId);
+                  const tr = getTrade(g[0].tradeId);
+                  const amounts = g.map((x) => x.quoted).filter((x) => x > 0);
+                  const minVal = amounts.length ? Math.min(...amounts) : null;
+                  return `<div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+                    <div class="border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-bold text-[#0F2540]">${esc(tr?.name || "")} ／ ${esc(p?.name || "")}（施工開始 ${g[0].workStart}）</div>
+                    <div class="grid grid-cols-1 divide-y divide-slate-200 md:grid-cols-3 md:divide-x md:divide-y-0">
+                      ${g.map((x) => `
+                        <div class="p-4 text-xs ${minVal && x.quoted === minVal ? "bg-emerald-50/50" : ""}">
+                          <div class="flex items-center justify-between"><span class="font-bold text-slate-900">${esc(getVendor(x.vendorId)?.company || "")}</span>${minVal && x.quoted === minVal ? `<span class="rounded bg-emerald-600 px-1.5 py-0.5 font-bold text-white">最安値</span>` : ""}</div>
+                          <div class="tabular-nums mt-2 text-lg font-extrabold text-[#0F2540]">${x.quoted ? fmtYen(x.quoted, incl) : "回答待ち"}</div>
+                          <p class="mt-1 text-slate-600">${esc(x.notes || "—")}</p>
+                          ${x.quoted && x.status !== "selected" ? `<button data-rfq-to-po="${x.id}" class="mt-3 rounded-lg bg-[#0F2540] px-3 py-1.5 font-semibold text-white">この業者で発注書作成</button>` : ""}
+                        </div>
+                      `).join("")}
+                    </div>
+                  </div>`;
+                }).join("")}
+              </div>
+            `}
+          </div>`;
+      }
+
+      function renderOrders() {
+        const incl = state.includeTax;
+        return `
+          <div class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs">
+              <div><strong>人間承認ゲート有効中：</strong> ${state.role === "admin" ? "現在「代表取締役（管理者）」で操作中のため、承認待ち発注を即承認（実行予算へ自動連動）できます。" : "現在「" + (state.role === "manager" ? "現場監督" : "施工事務") + "」のため承認ボタンはロック中です。右上のロール切替で代表取締役にすると承認できます。"}</div>
+            </div>
+            <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+              <div class="overflow-x-auto">
+                <table class="w-full min-w-[920px] text-left text-xs">
+                  <thead><tr class="border-b border-slate-200 bg-slate-50 text-slate-600"><th class="px-4 py-3">発注番号 / 件名 / 現場</th><th class="px-3 py-3">協力業者</th><th class="px-3 py-3 text-right">発注金額</th><th class="px-3 py-3">承認状況</th><th class="px-3 py-3">注文請書</th><th class="px-4 py-3 text-right">操作</th></tr></thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${state.orders.map((o) => `
+                      <tr class="${o.approval === "pending" ? "bg-amber-50/40" : "hover:bg-slate-50"}">
+                        <td class="px-4 py-3"><span class="rounded bg-slate-100 px-1.5 py-0.5 font-bold text-[#0F2540]">${esc(o.number)}</span> <span class="font-bold">${esc(o.title)}</span><div class="text-slate-500">${esc(getProject(o.projectId)?.name || "")}</div></td>
+                        <td class="px-3 py-3 font-medium">${esc(getVendor(o.vendorId)?.company || "")}<div class="text-slate-500">${esc(o.terms)}</div></td>
+                        <td class="px-3 py-3 text-right tabular-nums font-bold text-[#0F2540]">${fmtYen(o.amount, incl)}</td>
+                        <td class="px-3 py-3"><span class="rounded border px-2 py-0.5 font-semibold ${o.approval === "approved" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-800"}">${o.approval === "approved" ? "承認済・発注済" : "承認待ち"}</span></td>
+                        <td class="px-3 py-3"><button data-toggle-ack="${o.id}" class="rounded border px-2 py-0.5 font-semibold ${o.ack ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700"}">${o.ack ? "請書回収済" : "未回収（クリックで回収）"}</button></td>
+                        <td class="px-4 py-3 text-right">
+                          ${o.approval === "pending" && state.role === "admin" ? `<button data-approve-po="${o.id}" class="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700">承認→予算連動</button>` : ""}
+                          <button data-print-po="${o.id}" class="ml-1 rounded border border-slate-300 px-2 py-1 font-semibold hover:bg-slate-100">注文書印刷</button>
+                        </td>
+                      </tr>
+                    `).join("")}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      function renderChangeOrders() {
+        const incl = state.includeTax;
+        const list = state.changeOrders.filter((c) => ui.coStatusFilter === "all" || c.status === ui.coStatusFilter);
+        return `
+          <div class="space-y-4">
+            <div class="overflow-x-auto pb-1">
+              <div class="grid min-w-[780px] grid-cols-9 gap-1.5">
+                ${CO_STEPS.map((s) => {
+                  const cnt = state.changeOrders.filter((c) => c.status === s.k).length;
+                  const act = ui.coStatusFilter === s.k;
+                  return `<button data-co-filter="${act ? "all" : s.k}" class="rounded-xl border p-2 text-left ${act ? "border-[#0F2540] bg-[#0F2540] text-white" : "border-slate-200 bg-white"}">
+                    <div class="text-xs font-bold ${act ? "text-sky-200" : "text-slate-400"}">STEP ${s.n}</div>
+                    <div class="truncate text-xs font-bold">${s.short}</div>
+                    <div class="tabular-nums mt-0.5 text-base font-extrabold">${cnt}</div>
+                  </button>`;
+                }).join("")}
+              </div>
+            </div>
+            <div class="flex justify-end"><button data-open-modal="new-co" class="rounded-lg bg-[#0F2540] px-4 py-2 text-xs font-semibold text-white">＋ 追加変更工事を登録</button></div>
+            <div class="space-y-3">
+              ${list.map((c) => {
+                const m = coMeta(c.status);
+                const idx = CO_STEPS.findIndex((s) => s.k === c.status);
+                const next = idx < CO_STEPS.length - 1 ? CO_STEPS[idx + 1] : null;
+                const sales = c.apprSales ?? c.estSales;
+                return `<div class="rounded-xl border ${c.status === "work_done" && !c.invoiceSynced ? "border-rose-300 bg-rose-50/30" : "border-slate-200 bg-white"} p-4 text-xs shadow-xs">
+                  <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <span class="rounded bg-[#0F2540] px-2 py-0.5 font-bold text-white">${esc(c.number)}</span>
+                      <span class="ml-1.5 rounded border px-2 py-0.5 font-bold ${m.cls}">${m.label}</span>
+                      ${c.budgetSynced ? `<span class="ml-1 rounded bg-sky-50 px-1.5 py-0.5 font-bold text-sky-700">契約・予算反映済</span>` : ""}
+                      ${c.invoiceSynced ? `<span class="ml-1 rounded bg-emerald-50 px-1.5 py-0.5 font-bold text-emerald-700">請求・資金繰り連動済</span>` : ""}
+                      <h3 class="mt-2 text-sm font-bold text-[#0F2540]">${esc(c.title)}</h3>
+                      <div class="text-slate-600">${esc(getProject(c.projectId)?.name || "")} ／ 経緯: ${esc(c.reason)}</div>
+                    </div>
+                    <div class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-right tabular-nums">
+                      <div>売上: <strong class="text-[#0F2540]">${fmtYen(sales, incl)}</strong></div>
+                      <div>原価: ${fmtYen(c.estCost, incl)} ／ 粗利: <strong class="text-emerald-700">${fmtYen(sales - c.estCost, incl)}</strong></div>
+                    </div>
+                  </div>
+                  <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                    ${next ? `<button data-co-next="${c.id}:${next.k}" class="rounded-lg border border-slate-300 bg-white px-3 py-1 font-semibold text-[#0F2540] hover:bg-slate-50">次へ：${next.label} →</button>` : `<span class="font-bold text-emerald-700">✓ 全9ステップ完了</span>`}
+                    <div class="flex flex-wrap gap-1.5">
+                      ${!c.budgetSynced ? `<button data-co-budget="${c.id}" class="rounded-lg bg-[#1B3B6F] px-3 py-1.5 font-semibold text-white">施主承認→契約＆予算反映</button>` : ""}
+                      ${!c.invoiceSynced && idx >= 4 ? `<button data-co-invoice="${c.id}" class="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white">請求書作成→資金繰り連動</button>` : ""}
+                    </div>
+                  </div>
+                </div>`;
+              }).join("")}
+            </div>
+          </div>`;
+      }
+
+      function renderCashflow() {
+        const incl = state.includeTax;
+        const cf = compute12mCashflow();
+        return `
+          <div class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+              <div class="inline-flex flex-wrap rounded-lg bg-slate-100 p-0.5 font-semibold">
+                <button data-cf-tab="forecast" class="rounded-md px-3 py-1.5 ${ui.cfTab === "forecast" ? "bg-[#0F2540] text-white" : "text-slate-600"}">12ヶ月資金繰り表</button>
+                <button data-cf-tab="entries" class="rounded-md px-3 py-1.5 ${ui.cfTab === "entries" ? "bg-[#0F2540] text-white" : "text-slate-600"}">請求・支払明細 (${state.cashflows.length})</button>
+                <button data-cf-tab="bank" class="rounded-md px-3 py-1.5 ${ui.cfTab === "bank" ? "bg-[#0F2540] text-white" : "text-slate-600"}">銀行残高・固定費</button>
+              </div>
+              <div class="flex gap-2">
+                <button data-open-modal="new-cf" class="rounded-lg bg-[#0F2540] px-3.5 py-1.5 font-semibold text-white">＋ 入出金登録</button>
+                <button data-export-csv="cashflow" class="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold">CSV出力</button>
+              </div>
+            </div>
+
+            ${ui.cfTab === "forecast" ? `
+              <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+                <div class="overflow-x-auto">
+                  <table class="w-full min-w-[780px] text-left text-xs">
+                    <thead><tr class="bg-[#0F2540] text-white"><th class="px-4 py-2.5">対象月</th><th class="px-3 py-2.5 text-right">期首残高</th><th class="px-3 py-2.5 text-right">入金予定</th><th class="px-3 py-2.5 text-right">工事出金</th><th class="px-3 py-2.5 text-right">固定費</th><th class="px-3 py-2.5 text-right">月次収支</th><th class="px-4 py-2.5 text-right">期末予測残高</th></tr></thead>
+                    <tbody class="divide-y divide-slate-100">
+                      ${cf.rows.map((r) => `
+                        <tr class="${r.shortfall ? "bg-rose-50 font-bold" : r.warn ? "bg-amber-50/70" : "hover:bg-slate-50"}">
+                          <td class="px-4 py-2.5 tabular-nums font-bold text-[#0F2540]">${r.ym}</td>
+                          <td class="px-3 py-2.5 text-right tabular-nums">${fmtYen(r.open)}</td>
+                          <td class="px-3 py-2.5 text-right tabular-nums font-semibold text-emerald-700">+${fmtYen(r.inflow)}</td>
+                          <td class="px-3 py-2.5 text-right tabular-nums font-semibold text-rose-600">-${fmtYen(r.outflow)}</td>
+                          <td class="px-3 py-2.5 text-right tabular-nums text-slate-600">-${fmtYen(r.fixed)}</td>
+                          <td class="px-3 py-2.5 text-right tabular-nums font-bold ${r.net >= 0 ? "text-emerald-700" : "text-rose-600"}">${r.net >= 0 ? "+" : ""}${fmtYen(r.net)}</td>
+                          <td class="px-4 py-2.5 text-right tabular-nums font-extrabold ${r.shortfall ? "text-rose-700" : r.warn ? "text-amber-800" : "text-[#0F2540]"}">${fmtYen(r.close)}</td>
+                        </tr>
+                      `).join("")}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ` : ui.cfTab === "entries" ? `
+              <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+                <div class="overflow-x-auto">
+                  <table class="w-full min-w-[820px] text-left text-xs">
+                    <thead><tr class="border-b border-slate-200 bg-slate-50 text-slate-600"><th class="px-4 py-2.5">区分 / 番号 / 件名</th><th class="px-3 py-2.5">取引先</th><th class="px-3 py-2.5">予定日</th><th class="px-3 py-2.5 text-right">金額</th><th class="px-4 py-2.5 text-right">実績確定</th></tr></thead>
+                    <tbody class="divide-y divide-slate-100">
+                      ${state.cashflows.map((c) => `
+                        <tr class="hover:bg-slate-50">
+                          <td class="px-4 py-2.5"><span class="rounded px-1.5 py-0.5 font-bold ${c.type === "inflow" ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}">${c.type === "inflow" ? "入金" : "出金"}</span> <span class="font-bold">${esc(c.number)} ${esc(c.title)}</span></td>
+                          <td class="px-3 py-2.5">${esc(c.party)}</td>
+                          <td class="px-3 py-2.5 tabular-nums">${c.plannedDate}</td>
+                          <td class="px-3 py-2.5 text-right tabular-nums font-bold">${fmtYen(c.amount, incl)}</td>
+                          <td class="px-4 py-2.5 text-right">${c.status === "settled" ? `<span class="rounded bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800">実績確定済</span>` : `<button data-settle-cf="${c.id}" class="rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white">${c.type === "inflow" ? "入金確定" : "支払確定"}</button>`}</td>
+                        </tr>
+                      `).join("")}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ` : `
+              <div class="grid grid-cols-1 gap-4 lg:grid-cols-2 text-xs">
+                <form id="bank-form" class="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+                  <h3 class="text-sm font-bold text-[#0F2540]">銀行残高・安全下限ライン設定</h3>
+                  <div><label class="mb-1 block font-semibold">現在残高（円）</label><input name="balance" type="number" value="${state.bank.balance}" class="w-full rounded-lg border border-slate-300 px-3 py-2 tabular-nums font-bold" /></div>
+                  <div><label class="mb-1 block font-semibold">安全下限ライン（円）</label><input name="safety" type="number" value="${state.bank.safety}" class="w-full rounded-lg border border-slate-300 px-3 py-2 tabular-nums" /></div>
+                  <button type="submit" class="rounded-lg bg-[#0F2540] px-4 py-2 font-semibold text-white">残高を更新して再計算</button>
+                </form>
+                <div class="rounded-xl border border-slate-200 bg-white p-5">
+                  <h3 class="mb-3 text-sm font-bold text-[#0F2540]">月次固定費（合計 ${fmtYen(cf.fixedTotal)} / 月）</h3>
+                  <div class="divide-y divide-slate-100">
+                    ${state.fixedCosts.map((f) => `<div class="flex items-center justify-between py-2"><label class="flex items-center gap-2"><input type="checkbox" data-toggle-fix="${f.id}" ${f.active ? "checked" : ""} /> <span>${esc(f.name)}</span></label><span class="tabular-nums font-bold">${fmtYen(f.amount)}</span></div>`).join("")}
+                  </div>
+                </div>
+              </div>
+            `}
+          </div>`;
+      }
+
+      function renderVendors() {
+        const incl = state.includeTax;
+        return `
+          <div class="space-y-4">
+            <div class="flex justify-end"><button data-open-modal="new-vendor" class="rounded-lg bg-[#0F2540] px-4 py-2 text-xs font-semibold text-white">＋ 協力業者を登録</button></div>
+            <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+              <div class="overflow-x-auto">
+                <table class="w-full min-w-[820px] text-left text-xs">
+                  <thead><tr class="border-b border-slate-200 bg-slate-50 text-slate-600"><th class="px-4 py-3">会社名 / 担当 / 連絡先</th><th class="px-3 py-3">対応工種 / エリア</th><th class="px-3 py-3">支払条件 / インボイス</th><th class="px-3 py-3">評価</th><th class="px-4 py-3 text-right">累計発注実績</th></tr></thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${state.vendors.map((v) => {
+                      const ordSum = state.orders.filter((o) => o.vendorId === v.id && o.approval === "approved").reduce((s, o) => s + o.amount, 0);
+                      return `<tr class="hover:bg-slate-50">
+                        <td class="px-4 py-3"><div class="font-bold text-[#0F2540]">${esc(v.company)}</div><div class="text-slate-500">${esc(v.contact)} ／ ${esc(v.phone)}</div></td>
+                        <td class="px-3 py-3"><div class="flex flex-wrap gap-1">${v.trades.map((t) => `<span class="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-[#0F2540]">${esc(t)}</span>`).join("")}</div><div class="mt-0.5 text-slate-500">${esc(v.area)}</div></td>
+                        <td class="px-3 py-3"><div>${esc(v.terms)}</div><div class="tabular-nums text-slate-500">${esc(v.invoice)}</div></td>
+                        <td class="px-3 py-3">品質 ★${v.quality} ／ 速度 ★${v.speed}</td>
+                        <td class="px-4 py-3 text-right tabular-nums font-bold text-[#0F2540]">${fmtYen(ordSum, incl)}</td>
+                      </tr>`;
+                    }).join("")}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      function renderTasks() {
+        const list = state.tasks.filter((t) => (ui.taskTab === "open" ? t.status !== "done" : ui.taskTab === "done" ? t.status === "done" : true));
+        return `
+          <div class="space-y-4">
+            <form id="quick-task-form" class="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3.5 sm:flex-row">
+              <input name="title" required placeholder="新しい現場タスクを素早く入力（Enterで登録）..." class="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <select name="projectId" class="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs">
+                ${state.projects.map((p) => `<option value="${p.id}">${esc(p.code)} ${esc(p.name)}</option>`).join("")}
+              </select>
+              <input name="due" type="date" value="${todayStr()}" class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs" />
+              <button type="submit" class="rounded-lg bg-[#0F2540] px-4 py-2 text-xs font-semibold text-white">＋ 追加</button>
+            </form>
+            <div class="inline-flex rounded-lg border border-slate-200 bg-white p-1 text-xs font-semibold">
+              <button data-task-tab="open" class="rounded px-3 py-1 ${ui.taskTab === "open" ? "bg-[#0F2540] text-white" : "text-slate-600"}">未完了</button>
+              <button data-task-tab="done" class="rounded px-3 py-1 ${ui.taskTab === "done" ? "bg-[#0F2540] text-white" : "text-slate-600"}">完了済</button>
+              <button data-task-tab="all" class="rounded px-3 py-1 ${ui.taskTab === "all" ? "bg-[#0F2540] text-white" : "text-slate-600"}">すべて</button>
+            </div>
+            <div class="space-y-2">
+              ${list.map((t) => `
+                <div class="flex items-center justify-between gap-3 rounded-xl border ${t.status !== "done" && t.due < todayStr() ? "border-rose-200 bg-rose-50/30" : "border-slate-200 bg-white"} p-3.5 text-xs">
+                  <div class="flex items-center gap-3">
+                    <button data-toggle-task="${t.id}" class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${t.status === "done" ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-400"}">${t.status === "done" ? "✓" : ""}</button>
+                    <div>
+                      <div class="font-bold ${t.status === "done" ? "text-slate-400 line-through" : "text-slate-900"}">${esc(t.title)}</div>
+                      <div class="text-slate-500">${esc(getProject(t.projectId)?.name || "全社")} ／ 期限 ${t.due} ／ ${esc(t.assignee)}</div>
+                    </div>
+                  </div>
+                  <button data-del-task="${t.id}" class="rounded border border-slate-200 px-2 py-1 text-slate-400 hover:text-rose-600">削除</button>
+                </div>
+              `).join("")}
+            </div>
+          </div>`;
+      }
+
+      function renderAiHub() {
+        const incl = state.includeTax;
+        return `
+          <div class="space-y-4">
+            <div class="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1 text-xs font-semibold">
+              <button data-ai-tab="meetings" class="rounded-lg px-3 py-1.5 ${ui.aiTab === "meetings" ? "bg-[#0F2540] text-white" : "text-slate-600"}">AI議事録・Plaud抽出</button>
+              <button data-ai-tab="quote" class="rounded-lg px-3 py-1.5 ${ui.aiTab === "quote" ? "bg-[#0F2540] text-white" : "text-slate-600"}">見積AI読取・異常単価検知</button>
+              <button data-ai-tab="search" class="rounded-lg px-3 py-1.5 ${ui.aiTab === "search" ? "bg-[#0F2540] text-white" : "text-slate-600"}">全社横断検索</button>
+            </div>
+            ${ui.aiTab === "meetings" ? `
+              <div class="grid grid-cols-1 gap-5 xl:grid-cols-12 text-xs">
+                <form id="ai-mtg-form" class="space-y-3 rounded-xl border border-slate-200 bg-white p-4 xl:col-span-5">
+                  <div class="font-bold text-[#0F2540]">Plaud 音声文字起こし取込み＆AI抽出</div>
+                  <select name="projectId" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">${state.projects.map((p) => `<option value="${p.id}">${esc(p.code)} ${esc(p.name)}</option>`).join("")}</select>
+                  <input name="title" required placeholder="打合せタイトル（例：柏の葉店 現場定例）" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  <textarea name="text" required rows="6" class="w-full rounded-lg border border-slate-300 p-2.5" placeholder="文字起こしを貼り付け...">田中様「搬入口に簡易庇とLED防犯灯を2台追加したいです。概算38万円ほどでしょうか？」\n高橋「概算38万円で12/26までに正式見積を提出します。内装シート見本も今週手配します。」</textarea>
+                  <button type="submit" class="w-full rounded-lg bg-[#0F2540] py-2 font-semibold text-white">AI解析を実行（タスク・追加工事候補抽出）</button>
+                </form>
+                <div class="space-y-3 xl:col-span-7">
+                  ${state.meetings.map((m) => `
+                    <div class="rounded-xl border border-slate-200 bg-white p-4">
+                      <div class="font-bold text-[#0F2540]">${esc(m.title)} <span class="font-normal text-slate-500">(${m.date})</span></div>
+                      <p class="mt-1.5 rounded bg-slate-50 p-2 text-slate-700">${esc(m.summary)}</p>
+                      <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                        <div class="rounded border border-slate-200 p-2.5">
+                          <div class="font-bold text-[#0F2540]">抽出タスク候補</div>
+                          ${m.actions.map((a) => `<div class="mt-1.5 flex items-center justify-between gap-2 rounded bg-slate-50 p-2"><span>${esc(a.title)}</span>${a.approved ? `<span class="font-bold text-emerald-700">登録済</span>` : `<button data-ai-approve="task:${m.id}:${a.id}" class="shrink-0 rounded bg-[#0F2540] px-2 py-0.5 text-white">承認→登録</button>`}</div>`).join("")}
+                        </div>
+                        <div class="rounded border border-rose-200 bg-rose-50/30 p-2.5">
+                          <div class="font-bold text-rose-800">追加工事候補</div>
+                          ${m.changes.map((c) => `<div class="mt-1.5 flex items-center justify-between gap-2 rounded bg-white p-2"><span>${esc(c.title)} (${fmtYen(c.sales, incl)})</span>${c.approved ? `<span class="font-bold text-emerald-700">起票済</span>` : `<button data-ai-approve="co:${m.id}:${c.id}" class="shrink-0 rounded bg-rose-600 px-2 py-0.5 text-white">承認→起票</button>`}</div>`).join("")}
+                        </div>
+                      </div>
+                    </div>
+                  `).join("")}
+                </div>
+              </div>
+            ` : ui.aiTab === "quote" ? `
+              <div class="rounded-xl border border-slate-200 bg-white p-5 text-xs space-y-3">
+                <div class="font-bold text-[#0F2540]">見積明細AIチェック（過去単価DB比較＆異常単価・漏れ検知）</div>
+                <textarea id="ai-quote-input" rows="5" class="w-full rounded-lg border border-slate-300 p-3 font-mono">S造鉄骨製作・建方,32,t,580000,18560000\n外壁ALCパネル,420,㎡,14500,6090000\n店舗ベースLED照明,64,台,24500,1568000</textarea>
+                <button data-run-quote-ai="1" class="rounded-lg bg-[#0F2540] px-4 py-2 font-semibold text-white">異常単価＆見積漏れをチェック</button>
+                ${ui.quoteResult ? `<div class="rounded-lg border border-amber-200 bg-amber-50 p-3 font-semibold text-amber-900">検知結果：鉄骨単価 ¥580,000/t（過去平均 ¥465,000 比 +25% 高値警戒）、LED照明 ¥24,500/台（過去平均 ¥18,500 比 +32% 高値警戒）。見積漏れ候補：仮設工事・基礎工事・給排水設備。</div>` : ""}
+              </div>
+            ` : `
+              <div class="rounded-xl border border-slate-200 bg-white p-5 text-xs space-y-3">
+                <form id="global-search-form" class="flex gap-2">
+                  <input name="q" placeholder="キーワードで全社横断検索（例：排水、鉄骨、ALC、照明、東葛）..." class="flex-1 rounded-lg border border-slate-300 px-3 py-2" />
+                  <button type="submit" class="rounded-lg bg-[#0F2540] px-4 py-2 font-semibold text-white">検索</button>
+                </form>
+                <div class="divide-y divide-slate-100">
+                  ${ui.searchResults.map((r) => `<button data-nav="${r.page}" class="block w-full py-2.5 text-left hover:bg-slate-50"><span class="rounded bg-slate-100 px-1.5 py-0.5 font-bold text-[#0F2540]">${esc(r.type)}</span> <span class="font-bold">${esc(r.title)}</span><div class="text-slate-500">${esc(r.detail)}</div></button>`).join("") || `<div class="p-6 text-center text-slate-500">全案件・議事録・追加工事・業者・発注を一括検索できます。</div>`}
+                </div>
+              </div>
+            `}
+          </div>`;
+      }
+
+      function renderPhotos() {
+        const phaseLabel = { before: "施工前", during: "施工中", after: "施工後" };
+        // Detect missing phases
+        const cov = {};
+        state.photos.forEach((ph) => {
+          const k = `${ph.projectId}__${ph.tradeId}`;
+          if (!cov[k]) cov[k] = { p: getProject(ph.projectId)?.code || "", t: getTrade(ph.tradeId)?.name || "", set: new Set() };
+          cov[k].set.add(ph.phase);
+        });
+        const missing = Object.values(cov).filter((x) => x.set.size < 3);
+
+        return `
+          <div class="space-y-4">
+            ${missing.length ? `<div class="no-print rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900"><strong>撮影不足候補を自動検知：</strong> ${missing.map((m) => `${m.p} ${m.t}（${["before","during","after"].filter((x) => !m.set.has(x)).map((x) => phaseLabel[x]).join("・")}未撮影）`).join(" ／ ")}</div>` : ""}
+            <div class="no-print flex flex-wrap justify-between gap-2">
+              <div class="flex gap-2">
+                <button data-toggle-ledger="1" class="rounded-lg border border-[#0F2540] px-3.5 py-2 text-xs font-semibold ${ui.photoLedger ? "bg-[#0F2540] text-white" : "bg-white text-[#0F2540]"}">${ui.photoLedger ? "ギャラリー表示へ" : "工事写真台帳レイアウト"}</button>
+                ${ui.photoLedger ? `<button onclick="window.print()" class="rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white">写真台帳をPDF印刷</button>` : ""}
+              </div>
+              <label class="cursor-pointer rounded-lg bg-[#0F2540] px-4 py-2 text-xs font-semibold text-white">＋ 写真を一括アップロード<input id="photo-upload-input" type="file" accept="image/*" multiple class="hidden" /></label>
+            </div>
+            ${ui.photoLedger ? `
+              <div class="rounded-xl border border-slate-300 bg-white p-5 space-y-3">
+                <h2 class="border-b-2 border-[#0F2540] pb-2 text-lg font-bold text-[#0F2540]">工 事 写 真 台 帳（キャメルワークス株式会社）</h2>
+                ${state.photos.map((ph, i) => `
+                  <div class="grid grid-cols-1 gap-3 rounded border border-slate-300 p-3 sm:grid-cols-12 text-xs">
+                    <div class="sm:col-span-5"><img src="${ph.img}" class="h-44 w-full rounded object-cover" /></div>
+                    <div class="sm:col-span-7 space-y-1.5">
+                      <div class="font-bold text-[#0F2540]">No.${String(i + 1).padStart(3, "0")} ｜ ${esc(getProject(ph.projectId)?.name || "")}</div>
+                      <div>工種：${esc(getTrade(ph.tradeId)?.name || "")} ／ 区分：${phaseLabel[ph.phase]} ／ 撮影日：${ph.date}</div>
+                      <div>箇所：${esc(ph.location)}</div>
+                      <div class="rounded bg-slate-50 p-2"><strong>${esc(ph.caption)}</strong><br/>${esc(ph.comment)}</div>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            ` : `
+              <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                ${state.photos.map((ph) => `
+                  <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs text-xs">
+                    <img src="${ph.img}" class="h-44 w-full object-cover" />
+                    <div class="p-3.5">
+                      <div class="flex justify-between text-slate-500"><span class="font-bold text-[#1B3B6F]">${esc(getTrade(ph.tradeId)?.name || "")}（${phaseLabel[ph.phase]}）</span><span>${ph.date}</span></div>
+                      <div class="mt-1 font-bold text-[#0F2540]">${esc(ph.caption)}</div>
+                      <div class="mt-1.5 rounded bg-slate-50 p-2 text-slate-700">AIコメント：${esc(ph.comment)}</div>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            `}
+          </div>`;
+      }
+
+      function renderSettings() {
+        return `
+          <div class="grid grid-cols-1 gap-5 xl:grid-cols-12 text-xs">
+            <div class="rounded-xl border border-slate-200 bg-white p-5 xl:col-span-7">
+              <h3 class="mb-3 text-sm font-bold text-[#0F2540]">操作履歴・監査ログ（直近 ${state.logs.length}件）</h3>
+              <div class="max-h-96 divide-y divide-slate-100 overflow-y-auto">
+                ${state.logs.map((l) => `<div class="flex justify-between gap-2 py-2"><div><span class="rounded bg-slate-100 px-1.5 py-0.5 font-bold">${l.action}</span> <span class="font-semibold">${esc(l.summary)}</span></div><span class="shrink-0 tabular-nums text-slate-500">${esc(l.user)} / ${l.time}</span></div>`).join("")}
+              </div>
+            </div>
+            <div class="space-y-4 xl:col-span-5">
+              <div class="rounded-xl border border-slate-200 bg-white p-5">
+                <h3 class="mb-2 text-sm font-bold text-[#0F2540]">ゴミ箱（誤削除データの復元：${state.trash.length}件）</h3>
+                ${state.trash.map((tr, i) => `<div class="flex items-center justify-between py-2 border-b border-slate-100"><span>${esc(tr.label)}</span><button data-restore-trash="${i}" class="rounded bg-[#0F2540] px-2.5 py-1 text-white">復元</button></div>`).join("") || `<p class="text-slate-500">ゴミ箱は空です。</p>`}
+              </div>
+              <div class="rounded-xl border border-slate-200 bg-white p-5 space-y-2.5">
+                <h3 class="text-sm font-bold text-[#0F2540]">データバックアップ・初期化</h3>
+                <div class="flex flex-wrap gap-2">
+                  <button data-export-json="1" class="rounded-lg bg-[#0F2540] px-4 py-2 font-semibold text-white">全データJSONバックアップ</button>
+                  <button data-reset-demo="1" class="rounded-lg border border-rose-300 px-4 py-2 font-semibold text-rose-700 hover:bg-rose-50">初期サンプルへリセット</button>
+                </div>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      // ---------- Main Render ----------
+      function render() {
+        const app = document.getElementById("app");
+        const activeNav = NAV.find((n) => n.k === ui.page) || NAV[0];
+        let bodyHtml = "";
+        if (ui.page === "dashboard") bodyHtml = renderDashboard();
+        else if (ui.page === "projects") bodyHtml = renderProjects();
+        else if (ui.page === "schedule") bodyHtml = renderSchedule();
+        else if (ui.page === "budgets") bodyHtml = renderBudgets();
+        else if (ui.page === "rfqs") bodyHtml = renderRfqs();
+        else if (ui.page === "orders") bodyHtml = renderOrders();
+        else if (ui.page === "change-orders") bodyHtml = renderChangeOrders();
+        else if (ui.page === "cashflow") bodyHtml = renderCashflow();
+        else if (ui.page === "vendors") bodyHtml = renderVendors();
+        else if (ui.page === "tasks") bodyHtml = renderTasks();
+        else if (ui.page === "ai") bodyHtml = renderAiHub();
+        else if (ui.page === "photos") bodyHtml = renderPhotos();
+        else bodyHtml = renderSettings();
+
+        app.innerHTML = `
+          <aside class="no-print hidden w-60 shrink-0 flex-col bg-[#0F2540] text-slate-100 lg:flex">
+            <div class="flex h-14 items-center gap-2.5 border-b border-white/10 px-4">
+              <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-xs font-extrabold text-[#0F2540]">CW</div>
+              <div><div class="text-sm font-bold text-white">CAMEL WORKS OS</div><div class="text-xs text-slate-300">キャメルワークス(株)</div></div>
+            </div>
+            <nav class="flex-1 space-y-0.5 p-2.5 overflow-y-auto">
+              ${NAV.map((n) => `<button data-nav="${n.k}" class="flex w-full items-center rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${ui.page === n.k ? "bg-white text-[#0F2540]" : "text-slate-200 hover:bg-white/10"}">${n.label}</button>`).join("")}
+            </nav>
+          </aside>
+
+          ${ui.mobileMenu ? `
+            <div class="no-print fixed inset-0 z-50 flex lg:hidden">
+              <div data-close-mobile="1" class="fixed inset-0 bg-slate-900/50"></div>
+              <aside class="relative z-10 flex w-64 flex-col bg-[#0F2540] p-3 text-white">
+                <div class="mb-3 flex items-center justify-between border-b border-white/10 pb-2"><span class="font-bold">CAMEL WORKS OS</span><button data-close-mobile="1" class="px-2 py-1">✕</button></div>
+                <div class="space-y-1 overflow-y-auto">${NAV.map((n) => `<button data-nav="${n.k}" class="block w-full rounded-lg px-3 py-2 text-left text-xs font-semibold ${ui.page === n.k ? "bg-white text-[#0F2540]" : "text-slate-200"}">${n.label}</button>`).join("")}</div>
+              </aside>
+            </div>` : ""}
+
+          <div class="flex min-w-0 flex-1 flex-col pb-16 lg:pb-0">
+            <header class="no-print sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur">
+              <div class="flex items-center gap-2.5">
+                <button data-open-mobile="1" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold text-[#0F2540] lg:hidden">☰ メニュー</button>
+                <h1 class="text-base font-bold text-[#0F2540] sm:text-lg">${activeNav.label}</h1>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                <select id="role-switcher" class="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-semibold text-[#0F2540]">
+                  <option value="admin" ${state.role === "admin" ? "selected" : ""}>代表取締役（承認可）</option>
+                  <option value="manager" ${state.role === "manager" ? "selected" : ""}>現場監督</option>
+                  <option value="staff" ${state.role === "staff" ? "selected" : ""}>施工事務・経理</option>
+                </select>
+                <div class="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 font-semibold">
+                  <button data-tax="0" class="rounded px-2.5 py-1 ${!state.includeTax ? "bg-[#0F2540] text-white" : "text-slate-600"}">税抜</button>
+                  <button data-tax="1" class="rounded px-2.5 py-1 ${state.includeTax ? "bg-[#0F2540] text-white" : "text-slate-600"}">税込</button>
+                </div>
+              </div>
+            </header>
+            <main class="mx-auto w-full max-w-[1400px] flex-1 p-4 lg:p-6">${bodyHtml}</main>
+          </div>
+
+          <nav class="no-print fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-slate-200 bg-white py-1.5 text-xs font-semibold lg:hidden">
+            ${["dashboard", "projects", "budgets", "orders", "tasks"].map((k) => {
+              const n = NAV.find((x) => x.k === k);
+              return `<button data-nav="${k}" class="py-1 text-center ${ui.page === k ? "font-extrabold text-[#0F2540]" : "text-slate-500"}">${n.short}</button>`;
+            }).join("")}
+          </nav>`;
+
+        bindEvents();
+      }
+
+      // ---------- Modal Builder ----------
+      function openModal(type) {
+        const root = document.getElementById("modal-root");
+        const closeBtn = `<button data-close-modal="1" class="rounded px-2 py-1 text-slate-400 hover:bg-slate-100">✕</button>`;
+        let inner = "";
+        if (type === "new-project") {
+          inner = `<form id="m-new-project" class="space-y-3 text-xs">
+            <div class="flex justify-between border-b pb-2"><strong class="text-sm text-[#0F2540]">新規案件登録（番号自動採番＆テンプレート連動）</strong>${closeBtn}</div>
+            <input name="name" required placeholder="工事名称（例：〇〇ストア 新築工事）" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <input name="client" placeholder="発注者（施主）" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <input name="address" placeholder="工事住所" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <div class="grid grid-cols-2 gap-2">
+              <input name="contract" type="number" required value="50000000" placeholder="契約金額(税抜)" class="rounded-lg border border-slate-300 px-3 py-2 tabular-nums" />
+              <select name="template" class="rounded-lg border border-slate-300 bg-white px-2.5 py-2"><option value="steel">S造店舗新築テンプレート自動生成</option><option value="interior">店舗内装改修テンプレート自動生成</option><option value="none">テンプレートなし</option></select>
+            </div>
+            <div class="flex justify-end gap-2 pt-2"><button type="button" data-close-modal="1" class="rounded-lg border px-3 py-1.5">キャンセル</button><button type="submit" class="rounded-lg bg-[#0F2540] px-4 py-1.5 font-semibold text-white">登録</button></div>
+          </form>`;
+        } else if (type === "paste-budget") {
+          inner = `<form id="m-paste-budget" class="space-y-3 text-xs">
+            <div class="flex justify-between border-b pb-2"><strong class="text-sm text-[#0F2540]">Excel一括貼り付け（TSV / CSV）</strong>${closeBtn}</div>
+            <select name="projectId" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">${state.projects.map((p) => `<option value="${p.id}">${esc(p.code)} ${esc(p.name)}</option>`).join("")}</select>
+            <textarea name="tsv" required rows="5" class="w-full rounded-lg border border-slate-300 p-2 font-mono">塗装工事\t内外装塗装一式\t1900000\t1500000\n外構・サイン工事\t案内サイン新設\t1200000\t950000</textarea>
+            <div class="flex justify-end gap-2"><button type="button" data-close-modal="1" class="rounded-lg border px-3 py-1.5">キャンセル</button><button type="submit" class="rounded-lg bg-[#0F2540] px-4 py-1.5 font-semibold text-white">一括登録</button></div>
+          </form>`;
+        } else if (type === "new-rfq") {
+          inner = `<form id="m-new-rfq" class="space-y-3 text-xs">
+            <div class="flex justify-between border-b pb-2"><strong class="text-sm text-[#0F2540]">見積依頼作成（施工開始日から自動逆算）</strong>${closeBtn}</div>
+            <select name="projectId" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">${state.projects.map((p) => `<option value="${p.id}">${esc(p.code)} ${esc(p.name)}</option>`).join("")}</select>
+            <div class="grid grid-cols-2 gap-2">
+              <select name="tradeId" class="rounded-lg border border-slate-300 bg-white px-2.5 py-2">${state.trades.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>
+              <select name="vendorId" class="rounded-lg border border-slate-300 bg-white px-2.5 py-2">${state.vendors.map((v) => `<option value="${v.id}">${esc(v.company)}</option>`).join("")}</select>
+            </div>
+            <input name="title" required placeholder="件名（例：外構舗装工事一式）" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <div><label class="mb-1 block font-semibold">施工開始予定日（ここから自動逆算）</label><input name="workStart" type="date" required value="2027-02-20" class="w-full rounded-lg border border-slate-300 px-3 py-2" /></div>
+            <div class="flex justify-end gap-2"><button type="button" data-close-modal="1" class="rounded-lg border px-3 py-1.5">キャンセル</button><button type="submit" class="rounded-lg bg-[#0F2540] px-4 py-1.5 font-semibold text-white">登録</button></div>
+          </form>`;
+        } else if (type === "new-co") {
+          inner = `<form id="m-new-co" class="space-y-3 text-xs">
+            <div class="flex justify-between border-b pb-2"><strong class="text-sm text-[#0F2540]">追加変更工事の登録</strong>${closeBtn}</div>
+            <select name="projectId" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2">${state.projects.map((p) => `<option value="${p.id}">${esc(p.code)} ${esc(p.name)}</option>`).join("")}</select>
+            <input name="title" required placeholder="件名（例：間接照明追加）" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <input name="reason" placeholder="発生理由・経緯" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <div class="grid grid-cols-2 gap-2">
+              <input name="estSales" type="number" required placeholder="見込売上(税抜)" class="rounded-lg border border-slate-300 px-3 py-2 tabular-nums" />
+              <input name="estCost" type="number" required placeholder="見込原価(税抜)" class="rounded-lg border border-slate-300 px-3 py-2 tabular-nums" />
+            </div>
+            <div class="flex justify-end gap-2"><button type="button" data-close-modal="1" class="rounded-lg border px-3 py-1.5">キャンセル</button><button type="submit" class="rounded-lg bg-[#0F2540] px-4 py-1.5 font-semibold text-white">登録</button></div>
+          </form>`;
+        } else if (type === "new-cf") {
+          inner = `<form id="m-new-cf" class="space-y-3 text-xs">
+            <div class="flex justify-between border-b pb-2"><strong class="text-sm text-[#0F2540]">請求・支払予定の登録</strong>${closeBtn}</div>
+            <div class="grid grid-cols-2 gap-2">
+              <select name="type" class="rounded-lg border border-slate-300 bg-white px-2.5 py-2"><option value="inflow">入金（施主請求）</option><option value="outflow">出金（業者支払）</option></select>
+              <select name="projectId" class="rounded-lg border border-slate-300 bg-white px-2.5 py-2">${state.projects.map((p) => `<option value="${p.id}">${esc(p.code)}</option>`).join("")}</select>
+            </div>
+            <input name="party" required placeholder="取引先名" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <input name="title" required placeholder="件名" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <div class="grid grid-cols-2 gap-2">
+              <input name="plannedDate" type="date" required value="2027-02-28" class="rounded-lg border border-slate-300 px-3 py-2" />
+              <input name="amount" type="number" required placeholder="金額(税抜)" class="rounded-lg border border-slate-300 px-3 py-2 tabular-nums" />
+            </div>
+            <div class="flex justify-end gap-2"><button type="button" data-close-modal="1" class="rounded-lg border px-3 py-1.5">キャンセル</button><button type="submit" class="rounded-lg bg-[#0F2540] px-4 py-1.5 font-semibold text-white">登録</button></div>
+          </form>`;
+        } else if (type === "new-vendor") {
+          inner = `<form id="m-new-vendor" class="space-y-3 text-xs">
+            <div class="flex justify-between border-b pb-2"><strong class="text-sm text-[#0F2540]">協力業者の新規登録</strong>${closeBtn}</div>
+            <input name="company" required placeholder="会社名" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <div class="grid grid-cols-2 gap-2">
+              <input name="contact" placeholder="担当者" class="rounded-lg border border-slate-300 px-3 py-2" />
+              <input name="phone" placeholder="電話番号" class="rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <input name="trade" value="内装仕上工事（LGS・PB・床）" placeholder="対応工種" class="rounded-lg border border-slate-300 px-3 py-2" />
+              <input name="invoice" placeholder="インボイス番号(T...)" class="rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+            <div class="flex justify-end gap-2"><button type="button" data-close-modal="1" class="rounded-lg border px-3 py-1.5">キャンセル</button><button type="submit" class="rounded-lg bg-[#0F2540] px-4 py-1.5 font-semibold text-white">登録</button></div>
+          </form>`;
+        }
+        root.innerHTML = `<div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"><div class="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl">${inner}</div></div>`;
+        bindModalEvents();
+      }
+
+      const closeModal = () => { document.getElementById("modal-root").innerHTML = ""; };
+
+      function bindModalEvents() {
+        document.querySelectorAll("[data-close-modal]").forEach((b) => (b.onclick = closeModal));
+
+        const pForm = document.getElementById("m-new-project");
+        if (pForm) pForm.onsubmit = (e) => {
+          e.preventDefault();
+          const fd = new FormData(pForm);
+          const id = uid("prj");
+          const code = `CW-2026-${String(state.projects.length + 1).padStart(3, "0")}`;
+          const contract = Number(fd.get("contract")) || 0;
+          state.projects.unshift({ id, code, name: fd.get("name"), client: fd.get("client") || "未設定", address: fd.get("address") || "", designer: "", type: fd.get("template") === "interior" ? "店舗内装改修" : "S造店舗新築", status: "contracted", start: "2027-02-01", end: "2027-06-30", contract, manager: "高橋 翔太", progress: 0, notes: "" });
+          if (fd.get("template") !== "none") {
+            const tpl = fd.get("template") === "interior"
+              ? [["tr_01", "養生・解体", 0.1], ["tr_08", "内装仕上", 0.35], ["tr_11", "電気照明", 0.2], ["tr_12", "給排水空調", 0.15]]
+              : [["tr_01", "仮設工事", 0.05], ["tr_03", "基礎コンクリート", 0.15], ["tr_04", "S造鉄骨一式", 0.25], ["tr_05", "屋根・外壁", 0.15], ["tr_08", "店舗内装", 0.15], ["tr_11", "電気設備", 0.1]];
+            tpl.forEach(([tid, nm, r]) => {
+              const alloc = Math.round(contract * r);
+              const bdg = Math.round(alloc * 0.8);
+              state.budgets.push({ id: uid("bdg"), projectId: id, tradeId: tid, name: nm, alloc, initial: bdg, revised: bdg, unordered: bdg, billed: 0, paid: 0, notes: "テンプレート自動生成" });
+            });
+            state.tasks.unshift({ id: uid("tsk"), projectId: id, assignee: "高橋 翔太", title: `【自動生成】${fd.get("name")} 実行予算確認＆先行見積依頼`, category: "見積依頼", priority: "high", status: "todo", due: todayStr() });
+          }
+          closeModal();
+          toast(`案件 ${code} を登録しました（実行予算・初期タスク自動連動）`);
+          saveState("CREATE", `案件 ${code}「${fd.get("name")}」を登録`);
+        };
+
+        const pbForm = document.getElementById("m-paste-budget");
+        if (pbForm) pbForm.onsubmit = (e) => {
+          e.preventDefault();
+          const fd = new FormData(pbForm);
+          const pid = fd.get("projectId");
+          const lines = String(fd.get("tsv")).split(/\r?\n/).filter((x) => x.trim());
+          let cnt = 0;
+          lines.forEach((l) => {
+            const c = l.includes("\t") ? l.split("\t") : l.split(",");
+            if (c.length < 2) return;
+            const tr = state.trades.find((t) => t.name.includes(c[0].trim())) || state.trades[5];
+            const alloc = Number(String(c[2] || 0).replace(/[^\d]/g, "")) || 0;
+            const bdg = Number(String(c[3] || 0).replace(/[^\d]/g, "")) || 0;
+            state.budgets.push({ id: uid("bdg"), projectId: pid, tradeId: tr.id, name: c[1].trim(), alloc, initial: bdg, revised: bdg, unordered: bdg, billed: 0, paid: 0, notes: "Excel貼付取込" });
+            cnt++;
+          });
+          closeModal();
+          toast(`Excelデータから ${cnt} 明細を一括登録しました`);
+          saveState("BULK_IMPORT", `実行予算へ ${cnt} 件一括貼付`);
+        };
+
+        const rForm = document.getElementById("m-new-rfq");
+        if (rForm) rForm.onsubmit = (e) => {
+          e.preventDefault();
+          const fd = new FormData(rForm);
+          const tr = getTrade(fd.get("tradeId")) || { order: 21 };
+          const ws = fd.get("workStart");
+          state.rfqs.unshift({ id: uid("rfq"), projectId: fd.get("projectId"), tradeId: fd.get("tradeId"), vendorId: fd.get("vendorId"), title: fd.get("title"), workStart: ws, quoted: null, status: "requested", notes: "自動逆算登録" });
+          state.tasks.unshift({ id: uid("tsk"), projectId: fd.get("projectId"), assignee: "高橋 翔太", title: `【自動逆算】${fd.get("title")} の発注完了（施工 ${ws}）`, category: "見積依頼", priority: "high", status: "todo", due: addDays(ws, -tr.order) });
+          closeModal();
+          toast(`見積依頼を登録し、発注期限（${addDays(ws, -tr.order)}）を自動逆算しました`);
+          saveState("CREATE", `見積依頼「${fd.get("title")}」を登録`);
+        };
+
+        const coForm = document.getElementById("m-new-co");
+        if (coForm) coForm.onsubmit = (e) => {
+          e.preventDefault();
+          const fd = new FormData(coForm);
+          const num = `CO-2026-${String(state.changeOrders.length + 1).padStart(3, "0")}`;
+          state.changeOrders.unshift({ id: uid("co"), number: num, projectId: fd.get("projectId"), tradeId: "tr_08", title: fd.get("title"), reason: fd.get("reason") || "", source: "現場登録", status: "occurred", estSales: Number(fd.get("estSales")) || 0, apprSales: null, estCost: Number(fd.get("estCost")) || 0, date: todayStr(), budgetSynced: false, invoiceSynced: false });
+          closeModal();
+          toast(`追加変更工事 ${num} を登録しました`);
+          saveState("CREATE", `追加変更工事 ${num} を登録`);
+        };
+
+        const cfForm = document.getElementById("m-new-cf");
+        if (cfForm) cfForm.onsubmit = (e) => {
+          e.preventDefault();
+          const fd = new FormData(cfForm);
+          const type = fd.get("type");
+          const num = `${type === "inflow" ? "INV" : "PAY"}-2026-${String(state.cashflows.length + 1).padStart(4, "0")}`;
+          state.cashflows.push({ id: uid("cf"), number: num, type, projectId: fd.get("projectId"), party: fd.get("party"), title: fd.get("title"), plannedDate: fd.get("plannedDate"), amount: Number(fd.get("amount")) || 0, status: "planned" });
+          closeModal();
+          toast(`${num} を資金繰りへ反映しました`);
+          saveState("CREATE", `入出金 ${num} を登録`);
+        };
+
+        const vForm = document.getElementById("m-new-vendor");
+        if (vForm) vForm.onsubmit = (e) => {
+          e.preventDefault();
+          const fd = new FormData(vForm);
+          state.vendors.unshift({ id: uid("vnd"), company: fd.get("company"), contact: fd.get("contact") || "", phone: fd.get("phone") || "", email: "", trades: [fd.get("trade") || "一般"], area: "一都三県", terms: "月末締め翌月末払い", invoice: fd.get("invoice") || "", license: "", quality: 4, speed: 4 });
+          closeModal();
+          toast("協力業者を登録しました");
+          saveState("CREATE", `協力業者「${fd.get("company")}」を登録`);
+        };
+      }
+
+      // ---------- Event Delegation ----------
+      function bindEvents() {
+        document.querySelectorAll("[data-nav]").forEach((el) => (el.onclick = () => { ui.page = el.dataset.nav; ui.mobileMenu = false; render(); }));
+        document.querySelectorAll("[data-open-mobile]").forEach((el) => (el.onclick = () => { ui.mobileMenu = true; render(); }));
+        document.querySelectorAll("[data-close-mobile]").forEach((el) => (el.onclick = () => { ui.mobileMenu = false; render(); }));
+        document.querySelectorAll("[data-tax]").forEach((el) => (el.onclick = () => { state.includeTax = el.dataset.tax === "1"; saveState(); }));
+        const rs = document.getElementById("role-switcher");
+        if (rs) rs.onchange = () => { state.role = rs.value; saveState(); toast("操作ロールを切り替えました"); };
+
+        document.querySelectorAll("[data-open-modal]").forEach((el) => (el.onclick = () => openModal(el.dataset.openModal)));
+
+        const ps = document.getElementById("prj-search");
+        if (ps) ps.oninput = () => { ui.search = ps.value; render(); const n = document.getElementById("prj-search"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } };
+
+        document.querySelectorAll("[data-jump-budget]").forEach((el) => (el.onclick = () => { ui.projectFilter = el.dataset.jumpBudget; ui.page = "budgets"; render(); }));
+        document.querySelectorAll("[data-del-project]").forEach((el) => (el.onclick = () => {
+          const p = getProject(el.dataset.delProject);
+          if (!p || !confirm(`案件「${p.name}」をゴミ箱へ移動しますか？`)) return;
+          state.projects = state.projects.filter((x) => x.id !== p.id);
+          state.trash.unshift({ kind: "project", label: `案件: ${p.code} ${p.name}`, item: p });
+          toast("ゴミ箱へ移動しました（設定画面から復元可能）");
+          saveState("DELETE", `案件「${p.name}」をゴミ箱へ移動`);
+        }));
+
+        const gp = document.getElementById("global-prj-filter");
+        if (gp) gp.onchange = () => { ui.projectFilter = gp.value; render(); };
+
+        // Budget inline Excel editing
+        document.querySelectorAll("[data-edit-bdg]").forEach((el) => (el.onclick = () => {
+          const [id, field] = el.dataset.editBdg.split(":");
+          ui.editingBudgetCell = { id, field };
+          render();
+          const inp = document.getElementById("inline-bdg-input");
+          if (inp) {
+            inp.focus(); inp.select();
+            const commit = () => {
+              const target = state.budgets.find((b) => b.id === id);
+              if (target) target[field] = Math.max(0, Number(inp.value) || 0);
+              ui.editingBudgetCell = null;
+              toast("セル値を保存し粗利を再計算しました");
+              saveState("UPDATE", `実行予算「${target?.name || ""}」を直接編集`);
+            };
+            inp.onblur = commit;
+            inp.onkeydown = (e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") { ui.editingBudgetCell = null; render(); } };
+          }
+        }));
+
+        // Schedule
+        const sp = document.getElementById("sch-prj");
+        if (sp) sp.onchange = () => { ui.projectFilter = sp.value; render(); };
+        document.querySelectorAll("[data-shift-sch]").forEach((el) => (el.onclick = () => {
+          const [id, dStr] = el.dataset.shiftSch.split(":");
+          const delta = Number(dStr);
+          const target = state.schedules.find((s) => s.id === id);
+          if (!target) return;
+          target.start = addDays(target.start, delta);
+          target.end = addDays(target.end, delta);
+          // Cascade successors
+          let q = [target]; let cnt = 0;
+          while (q.length) {
+            const cur = q.shift();
+            state.schedules.filter((c) => c.pred === cur.id).forEach((ch) => {
+              const dur = diffDays(ch.start, ch.end);
+              ch.start = addDays(cur.end, 1);
+              ch.end = addDays(ch.start, dur - 1);
+              cnt++; q.push(ch);
+            });
+          }
+          toast(`日程を移動しました${cnt > 0 ? `（後続 ${cnt} 工程を自動再計算）` : ""}`);
+          saveState("UPDATE", `工程「${target.title}」日程変更（後続${cnt}件連動）`);
+        }));
+        document.querySelectorAll("[data-apply-sch-tpl]").forEach((el) => (el.onclick = () => {
+          const pid = el.dataset.applySchTpl;
+          const p = getProject(pid);
+          let cursor = p?.start || "2027-01-15";
+          let prev = null;
+          [["tr_01", "養生・仮設", 8, 16], ["tr_08", "内装仕上工事", 24, 72], ["tr_11", "電気・設備工事", 20, 48], ["tr_14", "検査・引渡し", 7, 14]].forEach(([tid, nm, d, m]) => {
+            const id = uid("sch");
+            const end = addDays(cursor, d - 1);
+            state.schedules.push({ id, projectId: pid, tradeId: tid, title: nm, start: cursor, end, progress: 0, manDays: m, pred: prev });
+            prev = id; cursor = addDays(end, 1);
+          });
+          toast("テンプレート工程（依存関係付）を一括生成しました");
+          saveState("CREATE", `工程テンプレート適用`);
+        }));
+
+        // RFQs
+        document.querySelectorAll("[data-rfq-tab]").forEach((el) => (el.onclick = () => { ui.rfqTab = el.dataset.rfqTab; render(); }));
+        document.querySelectorAll("[data-input-quote]").forEach((el) => (el.onclick = () => {
+          const r = state.rfqs.find((x) => x.id === el.dataset.inputQuote);
+          const v = prompt(`${getVendor(r.vendorId)?.company} の見積回答金額（税抜・円）：`, "");
+          if (v && Number(v) > 0) { r.quoted = Number(v); r.status = "quoted"; toast("回答金額を保存しました"); saveState("UPDATE", `見積回答入力 ${fmtYen(r.quoted)}`); }
+        }));
+        document.querySelectorAll("[data-rfq-to-po]").forEach((el) => (el.onclick = () => {
+          const r = state.rfqs.find((x) => x.id === el.dataset.rfqToPo);
+          if (!r) return;
+          r.status = "selected";
+          const bdg = state.budgets.find((b) => b.projectId === r.projectId && b.tradeId === r.tradeId);
+          const num = `PO-2026-${String(state.orders.length + 1).padStart(4, "0")}`;
+          state.orders.unshift({ id: uid("po"), number: num, projectId: r.projectId, budgetId: bdg?.id || null, tradeId: r.tradeId, vendorId: r.vendorId, title: r.title, amount: r.quoted, orderDate: todayStr(), deliveryDate: r.workStart, terms: getVendor(r.vendorId)?.terms || "月末締め翌月末払い", approval: "pending", approver: "", ack: false, work: "ordered" });
+          toast(`発注書 ${num} を自動生成しました（代表承認待ち）`);
+          ui.page = "orders";
+          saveState("CREATE", `見積採用から発注書 ${num} を自動転記`);
+        }));
+
+        // Orders
+        document.querySelectorAll("[data-approve-po]").forEach((el) => (el.onclick = () => {
+          const o = state.orders.find((x) => x.id === el.dataset.approvePo);
+          if (!o) return;
+          o.approval = "approved"; o.approver = "佐藤 健一";
+          const b = state.budgets.find((x) => x.id === o.budgetId);
+          if (b) b.unordered = Math.max(0, b.unordered - o.amount);
+          toast(`${o.number} を承認し、実行予算の発注済金額へ自動連動しました`);
+          saveState("APPROVE", `発注書 ${o.number} を承認→実行予算自動計上`);
+        }));
+        document.querySelectorAll("[data-toggle-ack]").forEach((el) => (el.onclick = () => {
+          const o = state.orders.find((x) => x.id === el.dataset.toggleAck);
+          if (o) { o.ack = !o.ack; toast(o.ack ? "注文請書を回収済に更新しました" : "未回収に戻しました"); saveState("UPDATE", `${o.number} 請書ステータス更新`); }
+        }));
+        document.querySelectorAll("[data-print-po]").forEach((el) => (el.onclick = () => {
+          const o = state.orders.find((x) => x.id === el.dataset.printPo);
+          if (!o) return;
+          document.getElementById("modal-root").innerHTML = `<div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"><div class="w-full max-w-2xl rounded-2xl bg-white p-7 shadow-2xl text-xs"><div class="no-print mb-4 flex justify-between border-b pb-2"><strong class="text-[#0F2540]">注文書プレビュー</strong><div class="flex gap-2"><button onclick="window.print()" class="rounded bg-[#0F2540] px-3 py-1 text-white">印刷 / PDF保存</button><button data-close-modal="1" class="rounded border px-2.5 py-1">閉じる</button></div></div><h2 class="border-b-2 border-[#0F2540] pb-2 text-xl font-bold tracking-widest text-[#0F2540]">注 文 書（${esc(o.number)}）</h2><div class="mt-4 flex justify-between"><div><strong class="text-sm">${esc(getVendor(o.vendorId)?.company)} 御中</strong><div>支払条件：${esc(o.terms)}</div></div><div class="text-right"><strong>キャメルワークス株式会社</strong><div>発行日：${o.orderDate}</div></div></div><div class="mt-4 rounded border-2 border-[#0F2540] bg-slate-50 p-3 flex justify-between items-baseline"><strong>ご注文金額（税込）</strong><span class="text-xl font-extrabold tabular-nums">${fmtYen(o.amount, true)} -</span></div><div class="mt-3">工事名：${esc(getProject(o.projectId)?.name)} ／ 内容：${esc(o.title)}</div></div></div>`;
+          bindModalEvents();
+        }));
+
+        // Change orders
+        document.querySelectorAll("[data-co-filter]").forEach((el) => (el.onclick = () => { ui.coStatusFilter = el.dataset.coFilter; render(); }));
+        document.querySelectorAll("[data-co-next]").forEach((el) => (el.onclick = () => {
+          const [id, st] = el.dataset.coNext.split(":");
+          const c = state.changeOrders.find((x) => x.id === id);
+          if (c) { c.status = st; toast(`${c.number} を「${coMeta(st).label}」へ進めました`); saveState("UPDATE", `追加工事 ${c.number} → ${coMeta(st).label}`); }
+        }));
+        document.querySelectorAll("[data-co-budget]").forEach((el) => (el.onclick = () => {
+          const c = state.changeOrders.find((x) => x.id === el.dataset.coBudget);
+          if (!c) return;
+          c.apprSales = c.apprSales ?? c.estSales;
+          c.budgetSynced = true;
+          if (["occurred","reviewing","rfq_sent","quoted"].includes(c.status)) c.status = "client_approved";
+          const p = getProject(c.projectId);
+          if (p) p.contract += c.apprSales;
+          state.budgets.push({ id: uid("bdg"), projectId: c.projectId, tradeId: c.tradeId, name: `【追加変更 ${c.number}】${c.title}`, alloc: c.apprSales, initial: 0, revised: c.estCost, unordered: c.estCost, billed: 0, paid: 0, notes: "追加工事承認から自動連動" });
+          toast(`${c.number} を契約金額＆変更実行予算へ自動反映しました`);
+          saveState("APPROVE", `追加工事 ${c.number} 施主承認→予算・契約反映`);
+        }));
+        document.querySelectorAll("[data-co-invoice]").forEach((el) => (el.onclick = () => {
+          const c = state.changeOrders.find((x) => x.id === el.dataset.coInvoice);
+          if (!c) return;
+          c.invoiceSynced = true; c.status = "invoiced";
+          const num = `INV-2026-${String(state.cashflows.length + 1).padStart(4, "0")}`;
+          state.cashflows.push({ id: uid("cf"), number: num, type: "inflow", projectId: c.projectId, changeOrderId: c.id, party: getProject(c.projectId)?.client || "", title: `【追加変更 ${c.number}】${c.title}`, plannedDate: "2027-01-31", amount: c.apprSales ?? c.estSales, status: "billed" });
+          toast(`請求書 ${num} を自動生成し、12ヶ月資金繰りへ連動しました`);
+          saveState("CREATE", `追加工事 ${c.number} → 請求書 ${num} 自動計上`);
+        }));
+
+        // Cashflow
+        document.querySelectorAll("[data-cf-tab]").forEach((el) => (el.onclick = () => { ui.cfTab = el.dataset.cfTab; render(); }));
+        document.querySelectorAll("[data-settle-cf]").forEach((el) => (el.onclick = () => {
+          const c = state.cashflows.find((x) => x.id === el.dataset.settleCf);
+          if (!c) return;
+          c.status = "settled";
+          state.bank.balance += c.type === "inflow" ? c.amount : -c.amount;
+          if (c.changeOrderId) {
+            const co = state.changeOrders.find((x) => x.id === c.changeOrderId);
+            if (co) co.status = "paid";
+          }
+          toast(`${c.number} を実績確定し銀行残高へ反映しました`);
+          saveState("UPDATE", `入出金 ${c.number} 実績確定`);
+        }));
+        const bf = document.getElementById("bank-form");
+        if (bf) bf.onsubmit = (e) => {
+          e.preventDefault();
+          const fd = new FormData(bf);
+          state.bank.balance = Number(fd.get("balance")) || 0;
+          state.bank.safety = Number(fd.get("safety")) || 0;
+          toast("銀行残高・安全ラインを更新しました");
+          saveState("UPDATE", `銀行残高更新 ${fmtYen(state.bank.balance)}`);
+        };
+        document.querySelectorAll("[data-toggle-fix]").forEach((el) => (el.onchange = () => {
+          const f = state.fixedCosts.find((x) => x.id === el.dataset.toggleFix);
+          if (f) { f.active = el.checked; saveState(); }
+        }));
+
+        // Tasks
+        document.querySelectorAll("[data-task-tab]").forEach((el) => (el.onclick = () => { ui.taskTab = el.dataset.taskTab; render(); }));
+        document.querySelectorAll("[data-toggle-task]").forEach((el) => (el.onclick = () => {
+          const t = state.tasks.find((x) => x.id === el.dataset.toggleTask);
+          if (t) { t.status = t.status === "done" ? "todo" : "done"; toast(t.status === "done" ? "タスクを完了しました" : "未完了に戻しました"); saveState("UPDATE", `タスク「${t.title}」状態変更`); }
+        }));
+        document.querySelectorAll("[data-del-task]").forEach((el) => (el.onclick = () => {
+          const t = state.tasks.find((x) => x.id === el.dataset.delTask);
+          if (!t) return;
+          state.tasks = state.tasks.filter((x) => x.id !== t.id);
+          state.trash.unshift({ kind: "task", label: `タスク: ${t.title}`, item: t });
+          toast("ゴミ箱へ移動しました"); saveState("DELETE", `タスク削除`);
+        }));
+        const qtf = document.getElementById("quick-task-form");
+        if (qtf) qtf.onsubmit = (e) => {
+          e.preventDefault();
+          const fd = new FormData(qtf);
+          state.tasks.unshift({ id: uid("tsk"), projectId: fd.get("projectId"), assignee: "高橋 翔太", title: fd.get("title"), category: "現場管理", priority: "medium", status: "todo", due: fd.get("due") });
+          toast("タスクを追加しました"); saveState("CREATE", `タスク「${fd.get("title")}」登録`);
+        };
+
+        // AI Hub
+        document.querySelectorAll("[data-ai-tab]").forEach((el) => (el.onclick = () => { ui.aiTab = el.dataset.aiTab; render(); }));
+        const amf = document.getElementById("ai-mtg-form");
+        if (amf) amf.onsubmit = (e) => {
+          e.preventDefault();
+          const fd = new FormData(amf);
+          const text = String(fd.get("text"));
+          const yenMatch = text.match(/(\d+)\s*万/);
+          const est = yenMatch ? Number(yenMatch[1]) * 10000 : 350000;
+          state.meetings.unshift({
+            id: uid("mtg"), projectId: fd.get("projectId"), title: fd.get("title"), date: todayStr(),
+            summary: `文字起こしからタスク候補1件・追加工事候補1件（概算${fmtYen(est)}）を自動抽出しました。`,
+            carriedOver: [],
+            actions: [{ id: uid("a"), title: `${fd.get("title")} の正式見積・サンプル手配`, assignee: "高橋 翔太", due: addDays(todayStr(), 3), approved: false }],
+            changes: [{ id: uid("c"), title: `${fd.get("title")} における追加変更要望`, sales: est, cost: Math.round(est * 0.72), approved: false }],
+          });
+          toast("AI議事録を生成しました（下の承認ボタンで本体へ登録できます）");
+          saveState("CREATE", `AI議事録「${fd.get("title")}」解析`);
+        };
+        document.querySelectorAll("[data-ai-approve]").forEach((el) => (el.onclick = () => {
+          const [kind, mid, iid] = el.dataset.aiApprove.split(":");
+          const m = state.meetings.find((x) => x.id === mid);
+          if (!m) return;
+          if (kind === "task") {
+            const a = m.actions.find((x) => x.id === iid);
+            if (a && !a.approved) {
+              a.approved = true;
+              state.tasks.unshift({ id: uid("tsk"), projectId: m.projectId, assignee: a.assignee, title: a.title, category: "AI議事録", priority: "high", status: "todo", due: a.due });
+              toast("人間承認完了：タスク管理へ登録しました"); saveState("APPROVE", `AI抽出タスク承認登録`);
+            }
+          } else {
+            const c = m.changes.find((x) => x.id === iid);
+            if (c && !c.approved) {
+              c.approved = true;
+              const num = `CO-2026-${String(state.changeOrders.length + 1).padStart(3, "0")}`;
+              state.changeOrders.unshift({ id: uid("co"), number: num, projectId: m.projectId, tradeId: "tr_11", title: c.title, reason: "AI議事録から承認起票", source: "Plaud AI抽出", status: "occurred", estSales: c.sales, apprSales: null, estCost: c.cost, date: todayStr(), budgetSynced: false, invoiceSynced: false });
+              toast(`人間承認完了：追加変更工事 ${num} を起票しました`); saveState("APPROVE", `AI追加工事候補を承認→${num}起票`);
+            }
+          }
+        }));
+        document.querySelectorAll("[data-run-quote-ai]").forEach((el) => (el.onclick = () => { ui.quoteResult = true; toast("過去単価DBと照合完了"); render(); }));
+        const gsf = document.getElementById("global-search-form");
+        if (gsf) gsf.onsubmit = (e) => {
+          e.preventDefault();
+          const q = String(new FormData(gsf).get("q") || "").trim().toLowerCase();
+          if (!q) return;
+          const res = [];
+          state.projects.forEach((p) => { if ((p.name + p.notes + p.client).toLowerCase().includes(q)) res.push({ type: "案件", title: `${p.code} ${p.name}`, detail: p.notes, page: "projects" }); });
+          state.changeOrders.forEach((c) => { if ((c.title + c.reason).toLowerCase().includes(q)) res.push({ type: "追加変更", title: `${c.number} ${c.title}`, detail: c.reason, page: "change-orders" }); });
+          state.vendors.forEach((v) => { if ((v.company + v.trades.join("")).toLowerCase().includes(q)) res.push({ type: "協力業者", title: v.company, detail: v.trades.join(" / "), page: "vendors" }); });
+          state.meetings.forEach((m) => { if ((m.title + m.summary).toLowerCase().includes(q)) res.push({ type: "AI議事録", title: m.title, detail: m.summary, page: "ai" }); });
+          ui.searchResults = res; render();
+        };
+
+        // Photos
+        document.querySelectorAll("[data-toggle-ledger]").forEach((el) => (el.onclick = () => { ui.photoLedger = !ui.photoLedger; render(); }));
+        const pui = document.getElementById("photo-upload-input");
+        if (pui) pui.onchange = async () => {
+          for (const f of Array.from(pui.files || []).slice(0, 6)) {
+            const url = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(f); });
+            state.photos.unshift({ id: uid("pho"), projectId: "prj_01", tradeId: "tr_08", location: "現場アップロード箇所", phase: "during", date: todayStr(), caption: f.name.replace(/\.[^.]+$/, ""), comment: "設計図書通りの施工状況および安全養生を確認（AI自動コメント生成）。", img: url });
+          }
+          toast("写真をアップロードしAIコメントを自動生成しました");
+          saveState("CREATE", `工事写真をアップロード`);
+        };
+
+        // CSV / JSON / Trash / Reset
+        document.querySelectorAll("[data-export-csv]").forEach((el) => (el.onclick = () => {
+          const kind = el.dataset.exportCsv;
+          let csv = "\uFEFF";
+          if (kind === "budgets") {
+            csv += "現場,工種,明細,請負配賦,変更予算,発注済,未発注見込\n" + state.budgets.map((b) => [getProject(b.projectId)?.name, getTrade(b.tradeId)?.name, b.name, b.alloc, b.revised, orderedForBudget(b.id), b.unordered].join(",")).join("\n");
+          } else {
+            const cf = compute12mCashflow();
+            csv += "月,期首残高,入金予定,工事出金,固定費,期末残高\n" + cf.rows.map((r) => [r.ym, r.open, r.inflow, r.outflow, r.fixed, r.close].join(",")).join("\n");
+          }
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+          a.download = `camel-works-${kind}.csv`; a.click();
+          toast("CSVをダウンロードしました");
+        }));
+        document.querySelectorAll("[data-export-json]").forEach((el) => (el.onclick = () => {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: "application/json" }));
+          a.download = `camel-works-backup-${todayStr()}.json`; a.click();
+          toast("全データJSONバックアップを出力しました");
+        }));
+        document.querySelectorAll("[data-restore-trash]").forEach((el) => (el.onclick = () => {
+          const idx = Number(el.dataset.restoreTrash);
+          const tr = state.trash[idx];
+          if (!tr) return;
+          if (tr.kind === "project") state.projects.unshift(tr.item);
+          if (tr.kind === "task") state.tasks.unshift(tr.item);
+          state.trash.splice(idx, 1);
+          toast(`「${tr.label}」を復元しました`); saveState("RESTORE", `${tr.label}を復元`);
+        }));
+        document.querySelectorAll("[data-reset-demo]").forEach((el) => (el.onclick = () => {
+          if (!confirm("初期サンプルデータへリセットしますか？")) return;
+          state = createInitialState(); saveState(); toast("初期サンプルデータへ戻しました");
+        }));
+      }
+
+      render();
+    })();
+  </script>
+</body>
+</html>
