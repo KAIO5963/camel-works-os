@@ -1,7 +1,7 @@
 {
-  "name": "CAMEL WORKS 案件管理",
-  "short_name": "案件管理",
-  "description": "建設業向けの案件・現場管理アプリ（案件自動採番・工期・契約金額・関係者連絡・関連書類・現場メモ）",
+  "name": "CAMEL WORKS 案件・写真管理",
+  "short_name": "案件・写真",
+  "description": "ANDPAD風の建設現場向け 案件管理＆工事写真アプリ（電子小黒板撮影・工種別整理・写真台帳PDF・関係者連絡・関連書類）",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
