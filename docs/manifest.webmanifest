@@ -1,0 +1,31 @@
+{
+  "name": "CAMEL WORKS OS｜施工管理・経営システム",
+  "short_name": "CAMEL WORKS",
+  "description": "現場監督1人で複数現場を回す施工管理・原価・発注・資金繰り統合iPhoneアプリ",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0F2540",
+  "theme_color": "#0F2540",
+  "lang": "ja",
+  "icons": [
+    {
+      "src": "./icons/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
