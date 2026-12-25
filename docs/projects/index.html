@@ -179,14 +179,18 @@
           white: { bg: "rgba(255, 255, 255, 0.95)", border: "#0F2540", line: "rgba(15,37,64,0.28)", title: "#0F2540", text: "#0F172A", label: "#475569" }
         };
         const st = themes[info.bbStyle] || themes.green;
-        const bw = Math.round(Math.min(w * 0.45, Math.max(w * 0.34, 280)));
+        const wRatio = typeof info.bbWRatio === "number" ? info.bbWRatio : 0.44;
+        const bw = Math.round(Math.min(w * 0.85, Math.max(w * wRatio, 200)));
         const pad = Math.round(bw * 0.04);
         const rowH = Math.round(bw * 0.135);
         const bh = rowH * 5 + pad * 2;
         const margin = Math.round(Math.min(w, h) * 0.025);
 
         let x = margin, y = h - bh - margin;
-        if (info.bbPos === "br") { x = w - bw - margin; y = h - bh - margin; }
+        if (typeof info.bbXRatio === "number" && typeof info.bbYRatio === "number") {
+          x = Math.round(Math.min(Math.max(0, info.bbXRatio * w), Math.max(0, w - bw)));
+          y = Math.round(Math.min(Math.max(0, info.bbYRatio * h), Math.max(0, h - bh)));
+        } else if (info.bbPos === "br") { x = w - bw - margin; y = h - bh - margin; }
         else if (info.bbPos === "tl") { x = margin; y = margin; }
         else if (info.bbPos === "tr") { x = w - bw - margin; y = margin; }
 
@@ -425,14 +429,361 @@
         return `CW-${y}-${String(m + 1).padStart(3, "0")}`;
       }
 
-      // --- 1-TAP INSTANT CAMERA LAUNCH ---
+      // --- LIVE IN-APP CAMERA WITH DRAGGABLE ELECTRONIC BLACKBOARD (ANDPAD STYLE) ---
+      let activeCameraStream = null;
+
+      function stopLiveCamera() {
+        if (activeCameraStream) {
+          try { activeCameraStream.getTracks().forEach((t) => t.stop()); } catch {}
+          activeCameraStream = null;
+        }
+      }
+
       function launchCamera(pid, mode = "camera") {
         const targetPid = pid || ui.projectId || prefs.projectId || activeProjects()[0]?.id;
         if (!targetPid) { toast("先に案件を1件登録してください", true); return; }
         prefs.projectId = targetPid;
         if (ui.selectedFolder) prefs.trade = ui.selectedFolder;
         savePrefs();
-        document.getElementById(mode === "album" ? "alb-input" : "cam-input").click();
+        if (mode === "album") {
+          document.getElementById("alb-input").click();
+          return;
+        }
+        openLiveCameraViewfinder(targetPid);
+      }
+
+      function openLiveCameraViewfinder(pid) {
+        stopLiveCamera();
+        const proj = getProject(pid) || activeProjects()[0];
+        if (!proj) return;
+
+        let facingMode = "environment";
+        let shotCount = 0;
+        let lastShot = getProjectPhotos(proj.id)[0] || null;
+        let editorOpen = false;
+        const sizePresets = [0.42, 0.56, 0.72];
+        const sizeLabels = ["小", "中", "大"];
+        let sizeIdx = typeof prefs.bbWRatio === "number" ? Math.max(0, sizePresets.findIndex((v) => Math.abs(v - prefs.bbWRatio) < 0.05)) : 1;
+        if (sizeIdx < 0) sizeIdx = 1;
+        if (typeof prefs.bbXRatio !== "number") prefs.bbXRatio = 0.04;
+        if (typeof prefs.bbYRatio !== "number") prefs.bbYRatio = 0.66;
+        prefs.bbWRatio = sizePresets[sizeIdx];
+
+        const styleCycle = ["green", "navy", "white"];
+        const styleNames = { green: "緑", navy: "紺", white: "白" };
+
+        openSheet(`
+          <div class="relative flex-1 flex flex-col bg-black overflow-hidden select-none">
+            <!-- Top Camera Controls -->
+            <div class="safe-top z-20 px-3 pb-2.5 bg-gradient-to-b from-black/85 to-transparent flex items-center justify-between gap-2 text-white">
+              <button id="lc-close" class="h-10 px-2.5 rounded-xl bg-white/15 text-sm font-bold shrink-0">✕ 閉じる</button>
+              <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <button id="lc-bb-toggle" class="h-9 px-2.5 rounded-xl text-xs font-extrabold shrink-0"></button>
+                <button id="lc-bb-color" class="h-9 px-2.5 rounded-xl bg-white/15 text-xs font-bold shrink-0"></button>
+                <button id="lc-bb-size" class="h-9 px-2.5 rounded-xl bg-white/15 text-xs font-bold shrink-0"></button>
+                <button id="lc-flip" class="h-9 w-9 rounded-xl bg-white/15 text-sm font-bold shrink-0 flex items-center justify-center">🔄</button>
+              </div>
+            </div>
+
+            <!-- Live Video Stage + Floating Draggable Electronic Blackboard -->
+            <div id="live-stage" class="relative flex-1 overflow-hidden bg-black">
+              <video id="live-cam-video" autoplay playsinline muted class="w-full h-full object-cover"></video>
+              <div id="live-flash" class="pointer-events-none absolute inset-0 bg-white opacity-0 transition-opacity duration-150 z-30"></div>
+
+              <!-- Fallback UI if camera permission denied or unsupported -->
+              <div id="live-fallback" class="hidden absolute inset-0 z-20 bg-slate-950/95 text-white p-6 flex flex-col items-center justify-center text-center gap-4">
+                <div class="text-4xl">📷</div>
+                <div id="live-fallback-msg" class="text-sm font-bold leading-relaxed max-w-xs">カメラの起動許可が必要です。Safariのアドレスバー設定からカメラを許可するか、下の標準カメラをお使いください。</div>
+                <div class="flex flex-col gap-2.5 w-full max-w-xs">
+                  <button id="lc-retry" class="h-12 rounded-xl bg-white/15 text-white text-sm font-bold">カメラをもう一度試す</button>
+                  <button id="lc-native-cam" class="h-12 rounded-xl bg-[#D4A84B] text-[#0F2540] text-sm font-extrabold">iPhone標準カメラで撮る（黒板自動合成）</button>
+                </div>
+              </div>
+
+              <!-- DRAGGABLE LIVE BLACKBOARD OVERLAY -->
+              <div id="live-bb" class="absolute z-10 touch-none cursor-move rounded-sm shadow-2xl border-2" style="left:4%; top:66%; width:56%;"></div>
+
+              <!-- Inline Quick Blackboard Content Drawer -->
+              <div id="live-bb-editor" class="hidden absolute inset-x-2 bottom-2 z-30 rounded-2xl bg-slate-900/95 backdrop-blur border border-white/15 text-white p-3.5 space-y-2.5 shadow-2xl max-h-[70%] overflow-y-auto">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-extrabold text-[#E6C57A]">黒板の内容を変更（リアルタイム反映）</span>
+                  <button id="lc-ed-close" class="h-8 px-3 rounded-lg bg-white/15 text-xs font-bold">完了</button>
+                </div>
+                <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  ${bbTpls.map((t) => `<button data-lc-tpl="${t.id}" class="shrink-0 h-8 px-2.5 rounded-full bg-white/15 text-xs font-bold active:bg-[#D4A84B] active:text-[#0F2540]">${esc(t.name)}</button>`).join("")}
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <select id="lc-trade" class="h-10 rounded-xl bg-white text-slate-900 px-2.5 text-sm font-bold">${PHOTO_TRADES.map((t) => `<option value="${esc(t)}" ${prefs.trade === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+                  <select id="lc-phase" class="h-10 rounded-xl bg-white text-slate-900 px-2.5 text-sm font-bold">${PHOTO_PHASES.map((x) => `<option value="${x.id}" ${prefs.phase === x.id ? "selected" : ""}>${x.label}</option>`).join("")}</select>
+                </div>
+                <input id="lc-loc" value="${esc(prefs.location)}" placeholder="施工箇所（例：1F 厨房・柱脚）" class="w-full h-10 rounded-xl bg-white text-slate-900 px-3" />
+                <input id="lc-cap" value="${esc(prefs.caption)}" placeholder="内容（例：配筋検査・配管耐圧）" class="w-full h-10 rounded-xl bg-white text-slate-900 px-3" />
+              </div>
+            </div>
+
+            <!-- Bottom Shutter Bar -->
+            <div class="safe-bottom z-20 px-5 pt-3 bg-black/90 border-t border-white/10">
+              <div class="text-center text-[11px] font-bold text-slate-300 mb-2 truncate">
+                <span class="text-[#E6C57A]">${esc(proj.name)}</span>
+                <span id="lc-shot-badge" class="ml-2 text-emerald-400"></span>
+              </div>
+              <div class="mx-auto max-w-md flex items-center justify-between">
+                <button id="lc-thumb" class="relative w-14 h-14 rounded-xl bg-white/10 border-2 border-white/40 overflow-hidden flex items-center justify-center shrink-0">
+                  ${lastShot ? `<img src="${lastShot.img}" class="w-full h-full object-cover" />` : `<span class="text-xs text-slate-400">写真</span>`}
+                </button>
+
+                <button id="lc-shutter" aria-label="撮影" class="w-[74px] h-[74px] rounded-full border-4 border-white p-1.5 flex items-center justify-center active:scale-90 transition">
+                  <span class="w-full h-full rounded-full bg-white block shadow-inner"></span>
+                </button>
+
+                <button id="lc-edit-btn" class="w-16 h-14 rounded-xl bg-white/15 text-white text-xs font-extrabold flex flex-col items-center justify-center gap-0.5 shrink-0 active:bg-white/25">
+                  <span class="text-base">✎</span>
+                  <span>黒板内容</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        `, true);
+
+        const stage = document.getElementById("live-stage");
+        const video = document.getElementById("live-cam-video");
+        const bbEl = document.getElementById("live-bb");
+        const flashEl = document.getElementById("live-flash");
+        const fallbackEl = document.getElementById("live-fallback");
+        const editorEl = document.getElementById("live-bb-editor");
+
+        function renderLiveBlackboard() {
+          const toggleBtn = document.getElementById("lc-bb-toggle");
+          const colorBtn = document.getElementById("lc-bb-color");
+          const sizeBtn = document.getElementById("lc-bb-size");
+          if (toggleBtn) {
+            toggleBtn.textContent = prefs.hasBlackboard ? "黒板 ON" : "黒板 OFF";
+            toggleBtn.className = `h-9 px-2.5 rounded-xl text-xs font-extrabold shrink-0 ${prefs.hasBlackboard ? "bg-[#D4A84B] text-[#0F2540]" : "bg-white/15 text-slate-300"}`;
+          }
+          if (colorBtn) colorBtn.textContent = `色:${styleNames[prefs.bbStyle] || "緑"}`;
+          if (sizeBtn) sizeBtn.textContent = `大:${sizeLabels[sizeIdx]}`;
+
+          if (!prefs.hasBlackboard) {
+            bbEl.classList.add("hidden");
+            return;
+          }
+          bbEl.classList.remove("hidden");
+
+          const clsMap = {
+            green: "bg-[#164230]/95 text-white border-slate-200",
+            navy:  "bg-[#0F2540]/95 text-white border-[#D4A84B]",
+            white: "bg-white/95 text-slate-900 border-[#0F2540]"
+          };
+          const titleCls = prefs.bbStyle === "white" ? "text-[#0F2540]" : "text-[#FDE68A]";
+          bbEl.className = `absolute z-10 touch-none cursor-move rounded-sm shadow-2xl border-2 p-1.5 text-[11px] leading-tight ${clsMap[prefs.bbStyle] || clsMap.green}`;
+          bbEl.style.width = `${Math.round(prefs.bbWRatio * 100)}%`;
+
+          bbEl.innerHTML = `
+            <div class="grid grid-cols-[42px_1fr] border-b border-current/30 py-0.5"><span class="opacity-75 font-bold">工事名</span><span class="font-extrabold truncate ${titleCls}">${esc(proj.name)}</span></div>
+            <div class="grid grid-cols-[42px_1fr] border-b border-current/30 py-0.5"><span class="opacity-75 font-bold">工種</span><span class="font-bold truncate">${esc(prefs.trade)}（${getPhase(prefs.phase).label}）</span></div>
+            <div class="grid grid-cols-[42px_1fr] border-b border-current/30 py-0.5"><span class="opacity-75 font-bold">箇所</span><span class="truncate">${esc(prefs.location || "-")}</span></div>
+            <div class="grid grid-cols-[42px_1fr] border-b border-current/30 py-0.5"><span class="opacity-75 font-bold">内容</span><span class="truncate">${esc(prefs.caption || "-")}</span></div>
+            <div class="grid grid-cols-[42px_1fr] py-0.5"><span class="opacity-75 font-bold">撮影</span><span class="num truncate">${todayStr()} ${esc(prefs.photographer || proj.manager || "")}</span></div>
+          `;
+
+          requestAnimationFrame(() => {
+            const sr = stage.getBoundingClientRect();
+            const br = bbEl.getBoundingClientRect();
+            if (sr.width > 0 && sr.height > 0) {
+              const maxL = Math.max(0, sr.width - br.width);
+              const maxT = Math.max(0, sr.height - br.height);
+              const leftPx = Math.min(Math.max(0, prefs.bbXRatio * sr.width), maxL);
+              const topPx = Math.min(Math.max(0, prefs.bbYRatio * sr.height), maxT);
+              bbEl.style.left = `${leftPx}px`;
+              bbEl.style.top = `${topPx}px`;
+            }
+          });
+        }
+
+        // Drag blackboard smoothly with 1 finger anywhere on live camera!
+        let dragState = null;
+        bbEl.addEventListener("pointerdown", (e) => {
+          e.preventDefault();
+          bbEl.setPointerCapture(e.pointerId);
+          const sr = stage.getBoundingClientRect();
+          const br = bbEl.getBoundingClientRect();
+          dragState = { startX: e.clientX, startY: e.clientY, origL: br.left - sr.left, origT: br.top - sr.top, sr, bw: br.width, bh: br.height };
+        });
+        bbEl.addEventListener("pointermove", (e) => {
+          if (!dragState) return;
+          e.preventDefault();
+          const maxL = Math.max(0, dragState.sr.width - dragState.bw);
+          const maxT = Math.max(0, dragState.sr.height - dragState.bh);
+          const nx = Math.min(Math.max(0, dragState.origL + (e.clientX - dragState.startX)), maxL);
+          const ny = Math.min(Math.max(0, dragState.origT + (e.clientY - dragState.startY)), maxT);
+          bbEl.style.left = `${nx}px`;
+          bbEl.style.top = `${ny}px`;
+          prefs.bbXRatio = dragState.sr.width > 0 ? nx / dragState.sr.width : 0.04;
+          prefs.bbYRatio = dragState.sr.height > 0 ? ny / dragState.sr.height : 0.66;
+        });
+        bbEl.addEventListener("pointerup", () => { if (dragState) { dragState = null; savePrefs(); } });
+        bbEl.addEventListener("pointercancel", () => { dragState = null; });
+
+        async function startStream() {
+          stopLiveCamera();
+          fallbackEl.classList.add("hidden");
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            fallbackEl.classList.remove("hidden");
+            return;
+          }
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: { ideal: facingMode }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+              audio: false
+            });
+            activeCameraStream = stream;
+            video.srcObject = stream;
+            await video.play();
+          } catch (err) {
+            fallbackEl.classList.remove("hidden");
+          }
+        }
+
+        // Capture exact WYSIWYG frame + blackboard at exact dragged position!
+        let snapping = false;
+        document.getElementById("lc-shutter").addEventListener("click", async () => {
+          if (snapping) return;
+          if (!video.videoWidth || !video.videoHeight) {
+            toast("カメラ起動待ちです。標準カメラからも撮れます", true);
+            return;
+          }
+          snapping = true;
+          try {
+            // Shutter flash feedback
+            flashEl.classList.remove("opacity-0");
+            flashEl.classList.add("opacity-85");
+            setTimeout(() => { flashEl.classList.remove("opacity-85"); flashEl.classList.add("opacity-0"); }, 120);
+
+            const sr = stage.getBoundingClientRect();
+            const vidW = video.videoWidth, vidH = video.videoHeight;
+            const scale = Math.max(sr.width / vidW, sr.height / vidH);
+            const srcW = sr.width / scale;
+            const srcH = sr.height / scale;
+            const srcX = (vidW - srcW) / 2;
+            const srcY = (vidH - srcH) / 2;
+
+            let outW = Math.round(srcW), outH = Math.round(srcH);
+            const maxSide = 1440;
+            if (outW > maxSide || outH > maxSide) {
+              if (outW >= outH) { outH = Math.round((outH * maxSide) / outW); outW = maxSide; }
+              else { outW = Math.round((outW * maxSide) / outH); outH = maxSide; }
+            }
+
+            const canvas = document.createElement("canvas");
+            canvas.width = outW; canvas.height = outH;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(video, srcX, srcY, srcW, srcH, 0, 0, outW, outH);
+            const rawImg = canvas.toDataURL("image/jpeg", 0.85);
+
+            // Sync exact dragged ratios from DOM
+            let bbXRatio = prefs.bbXRatio, bbYRatio = prefs.bbYRatio, bbWRatio = prefs.bbWRatio;
+            if (prefs.hasBlackboard && sr.width > 0 && sr.height > 0) {
+              const br = bbEl.getBoundingClientRect();
+              bbXRatio = Math.max(0, (br.left - sr.left) / sr.width);
+              bbYRatio = Math.max(0, (br.top - sr.top) / sr.height);
+              bbWRatio = Math.max(0.25, br.width / sr.width);
+            }
+
+            const stamp = nowStamp();
+            const bbInfo = {
+              hasBlackboard: !!prefs.hasBlackboard,
+              bbStyle: prefs.bbStyle || "green",
+              bbPos: prefs.bbPos || "bl",
+              bbXRatio, bbYRatio, bbWRatio,
+              projectName: proj.name,
+              trade: prefs.trade || "その他",
+              phase: prefs.phase || "during",
+              location: prefs.location || "",
+              caption: prefs.caption || `${prefs.trade || "現場"} 撮影`,
+              takenAt: stamp,
+              photographer: prefs.photographer || proj.manager || state.companyName || "CAMEL WORKS"
+            };
+
+            if (bbInfo.hasBlackboard) drawBlackboard(ctx, outW, outH, bbInfo);
+            const finalImg = bbInfo.hasBlackboard ? canvas.toDataURL("image/jpeg", 0.85) : rawImg;
+
+            const ph = {
+              id: uid("pho"), projectId: proj.id, trade: bbInfo.trade, location: bbInfo.location,
+              phase: bbInfo.phase, takenAt: stamp, photographer: bbInfo.photographer,
+              caption: bbInfo.caption, comment: "", hasBlackboard: bbInfo.hasBlackboard,
+              bbStyle: bbInfo.bbStyle, bbPos: bbInfo.bbPos, bbXRatio, bbYRatio, bbWRatio,
+              rawImg, img: finalImg, createdAt: new Date().toISOString()
+            };
+            photos.unshift(ph);
+            await PhotoDB.put(ph);
+            lastShot = ph;
+            shotCount++;
+
+            const thumbBtn = document.getElementById("lc-thumb");
+            if (thumbBtn) thumbBtn.innerHTML = `<img src="${ph.img}" class="w-full h-full object-cover" />`;
+            const badge = document.getElementById("lc-shot-badge");
+            if (badge) badge.textContent = `✓ ${shotCount}枚撮影済`;
+            toast(`保存しました（${shotCount}枚目）`);
+          } catch {
+            toast("撮影に失敗しました", true);
+          } finally {
+            snapping = false;
+          }
+        });
+
+        // Wire top & drawer controls
+        document.getElementById("lc-close").addEventListener("click", () => { stopLiveCamera(); closeSheet(); render(); });
+        document.getElementById("lc-bb-toggle").addEventListener("click", () => { prefs.hasBlackboard = !prefs.hasBlackboard; savePrefs(); renderLiveBlackboard(); });
+        document.getElementById("lc-bb-color").addEventListener("click", () => {
+          prefs.bbStyle = styleCycle[(styleCycle.indexOf(prefs.bbStyle) + 1) % styleCycle.length];
+          savePrefs(); renderLiveBlackboard();
+        });
+        document.getElementById("lc-bb-size").addEventListener("click", () => {
+          sizeIdx = (sizeIdx + 1) % sizePresets.length;
+          prefs.bbWRatio = sizePresets[sizeIdx];
+          savePrefs(); renderLiveBlackboard();
+        });
+        document.getElementById("lc-flip").addEventListener("click", () => {
+          facingMode = facingMode === "environment" ? "user" : "environment";
+          startStream();
+        });
+        document.getElementById("lc-edit-btn").addEventListener("click", () => {
+          editorOpen = !editorOpen;
+          editorEl.classList.toggle("hidden", !editorOpen);
+        });
+        document.getElementById("lc-ed-close").addEventListener("click", () => {
+          editorOpen = false;
+          editorEl.classList.add("hidden");
+        });
+        document.getElementById("lc-thumb").addEventListener("click", () => {
+          if (!lastShot) return;
+          stopLiveCamera();
+          openFullPhotoViewer(lastShot.id);
+        });
+        document.getElementById("lc-retry").addEventListener("click", startStream);
+        document.getElementById("lc-native-cam").addEventListener("click", () => {
+          stopLiveCamera(); closeSheet();
+          document.getElementById("cam-input").click();
+        });
+
+        // Live editor bindings
+        document.getElementById("lc-trade").addEventListener("change", (e) => { prefs.trade = e.target.value; savePrefs(); renderLiveBlackboard(); });
+        document.getElementById("lc-phase").addEventListener("change", (e) => { prefs.phase = e.target.value; savePrefs(); renderLiveBlackboard(); });
+        document.getElementById("lc-loc").addEventListener("input", (e) => { prefs.location = e.target.value; savePrefs(); renderLiveBlackboard(); });
+        document.getElementById("lc-cap").addEventListener("input", (e) => { prefs.caption = e.target.value; savePrefs(); renderLiveBlackboard(); });
+        document.querySelectorAll("[data-lc-tpl]").forEach((b) => b.addEventListener("click", () => {
+          const t = bbTpls.find((x) => x.id === b.dataset.lcTpl); if (!t) return;
+          prefs.trade = t.trade; prefs.phase = t.phase; prefs.location = t.location; prefs.caption = t.caption; prefs.hasBlackboard = true;
+          document.getElementById("lc-trade").value = t.trade;
+          document.getElementById("lc-phase").value = t.phase;
+          document.getElementById("lc-loc").value = t.location;
+          document.getElementById("lc-cap").value = t.caption;
+          savePrefs(); renderLiveBlackboard();
+          toast(`「${t.name}」を黒板に反映`);
+        }));
+
+        renderLiveBlackboard();
+        startStream();
       }
 
       async function handleFiles(fileList) {
@@ -970,7 +1321,7 @@
         document.getElementById("sheet-bg").addEventListener("click", (e) => { if (e.target.id === "sheet-bg") closeSheet(); });
         root.querySelectorAll("[data-close-sheet]").forEach((b) => b.addEventListener("click", closeSheet));
       }
-      function closeSheet() { document.getElementById("modal-root").innerHTML = ""; }
+      function closeSheet() { stopLiveCamera(); document.getElementById("modal-root").innerHTML = ""; }
 
       // Instant Post-Shot Sheet (Snap -> Keep Shooting in 1 tap!)
       function openQuickAfterShotSheet(ph) {
@@ -1141,6 +1492,8 @@
           ph.hasBlackboard = fd.get("hasBlackboard") === "on";
           ph.bbStyle = String(fd.get("bbStyle") || "green");
           ph.bbPos = String(fd.get("bbPos") || "bl");
+          delete ph.bbXRatio;
+          delete ph.bbYRatio;
           ph.trade = String(fd.get("trade") || ph.trade);
           ph.phase = String(fd.get("phase") || ph.phase);
           ph.location = String(fd.get("location") || "").trim();
@@ -1148,7 +1501,7 @@
           ph.comment = String(fd.get("comment") || "").trim();
           if (ph.rawImg) {
             ph.img = await composeFromRaw(ph.rawImg, {
-              hasBlackboard: ph.hasBlackboard, bbStyle: ph.bbStyle, bbPos: ph.bbPos,
+              hasBlackboard: ph.hasBlackboard, bbStyle: ph.bbStyle, bbPos: ph.bbPos, bbWRatio: ph.bbWRatio,
               projectName: prj?.name || "", trade: ph.trade, phase: ph.phase,
               location: ph.location, caption: ph.caption, takenAt: ph.takenAt, photographer: ph.photographer
             });
