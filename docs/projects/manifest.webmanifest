@@ -1,0 +1,26 @@
+{
+  "name": "CAMEL WORKS 案件管理",
+  "short_name": "案件管理",
+  "description": "建設業向けの案件・現場管理アプリ（案件自動採番・工期・契約金額・関係者連絡・関連書類・現場メモ）",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0F2540",
+  "theme_color": "#0F2540",
+  "lang": "ja",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

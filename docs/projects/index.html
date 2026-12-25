@@ -1,0 +1,2161 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0F2540" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="案件管理" />
+  <meta name="format-detection" content="telephone=no" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <title>CAMEL WORKS 案件管理</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --navy: #0F2540;
+      --navy-mid: #1B3B6F;
+      --gold: #D4A84B;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    html, body {
+      height: 100%;
+      background: #F4F6FA;
+      color: #0F172A;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+    .num { font-variant-numeric: tabular-nums; }
+    .safe-top { padding-top: max(10px, var(--safe-top)); }
+    .safe-bottom { padding-bottom: max(10px, var(--safe-bottom)); }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @media (max-width: 767px) {
+      input, select, textarea { font-size: 16px !important; }
+    }
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-in { animation: fadeSlideUp 0.18s ease-out; }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff !important; }
+    }
+  </style>
+</head>
+<body class="antialiased">
+  <div id="app" class="min-h-screen flex flex-col"></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="fixed left-1/2 -translate-x-1/2 bottom-24 md:bottom-8 z-50 pointer-events-none"></div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const STORAGE_KEY = "camel_works_suite_projects_v1";
+      const BANNER_DISMISS_KEY = "camel_projects_install_banner_v1";
+
+      const STATUS_LIST = [
+        { id: "lead", label: "見込", bg: "bg-slate-100", text: "text-slate-700", ring: "ring-slate-300", bar: "#94A3B8" },
+        { id: "estimating", label: "見積中", bg: "bg-amber-50", text: "text-amber-800", ring: "ring-amber-300", bar: "#D97706" },
+        { id: "contracted", label: "契約済", bg: "bg-sky-50", text: "text-sky-800", ring: "ring-sky-300", bar: "#0284C7" },
+        { id: "in_progress", label: "施工中", bg: "bg-blue-50", text: "text-blue-800", ring: "ring-blue-300", bar: "#1D4ED8" },
+        { id: "handover", label: "検査・引渡", bg: "bg-violet-50", text: "text-violet-800", ring: "ring-violet-300", bar: "#7C3AED" },
+        { id: "completed", label: "完了", bg: "bg-emerald-50", text: "text-emerald-800", ring: "ring-emerald-300", bar: "#059669" },
+        { id: "lost", label: "保留・失注", bg: "bg-rose-50", text: "text-rose-700", ring: "ring-rose-200", bar: "#E11D48" }
+      ];
+
+      const WORK_TYPES = [
+        "S造店舗新築",
+        "店舗改修",
+        "内装改修",
+        "RC・木造新築",
+        "原状回復",
+        "外装・防水改修",
+        "その他"
+      ];
+
+      const DOC_CATEGORIES = [
+        "契約書",
+        "見積書",
+        "設計図面",
+        "確認申請・届出",
+        "工程表",
+        "施工図",
+        "安全・近隣書類",
+        "竣工書類",
+        "その他"
+      ];
+
+      const DOC_STATUSES = [
+        { id: "missing", label: "未入手", cls: "bg-rose-50 text-rose-700 border-rose-200" },
+        { id: "review", label: "確認中", cls: "bg-amber-50 text-amber-800 border-amber-200" },
+        { id: "ready", label: "入手済", cls: "bg-sky-50 text-sky-800 border-sky-200" },
+        { id: "submitted", label: "提出済", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" }
+      ];
+
+      const DEFAULT_DOC_TEMPLATES = {
+        "S造店舗新築": [
+          { category: "契約書", title: "工事請負契約書・約款", status: "missing" },
+          { category: "設計図面", title: "実施設計図一式（意匠・構造・設備）", status: "missing" },
+          { category: "確認申請・届出", title: "建築確認済証・道路使用許可", status: "missing" },
+          { category: "工程表", title: "全体工程表（施主承認版）", status: "missing" },
+          { category: "施工図", title: "鉄骨製作図・基礎伏図", status: "missing" },
+          { category: "安全・近隣書類", title: "近隣挨拶記録・施工体制台帳", status: "missing" },
+          { category: "竣工書類", title: "完了検査済証・保証書・竣工図", status: "missing" }
+        ],
+        "店舗改修": [
+          { category: "契約書", title: "工事請負契約書・注文書", status: "missing" },
+          { category: "設計図面", title: "改修図面・仕上表", status: "missing" },
+          { category: "確認申請・届出", title: "消防届出・ビル管理会社工事申請", status: "missing" },
+          { category: "工程表", title: "改修工程表（夜間・搬入計画含む）", status: "missing" },
+          { category: "安全・近隣書類", title: "館内ルール確認書・入館申請", status: "missing" },
+          { category: "竣工書類", title: "引渡確認書・取扱説明書", status: "missing" }
+        ],
+        "内装改修": [
+          { category: "契約書", title: "注文書・請書", status: "missing" },
+          { category: "設計図面", title: "平面・展開・照明図", status: "missing" },
+          { category: "確認申請・届出", title: "ビル工事届・防火対象物使用開始届", status: "missing" },
+          { category: "工程表", title: "内装工事工程表", status: "missing" },
+          { category: "竣工書類", title: "引渡書・仕上材品番リスト", status: "missing" }
+        ]
+      };
+
+      function uid(prefix = "id") {
+        return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      }
+
+      function esc(str) {
+        return String(str ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function todayStr() {
+        const d = new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, "0");
+        const day = String(d.getDate()).padStart(2, "0");
+        return `${y}-${m}-${day}`;
+      }
+
+      function parseDate(s) {
+        if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+        const [y, m, d] = s.split("-").map(Number);
+        return new Date(y, m - 1, d);
+      }
+
+      function diffDays(aStr, bStr) {
+        const a = parseDate(aStr);
+        const b = parseDate(bStr);
+        if (!a || !b) return null;
+        return Math.round((b.getTime() - a.getTime()) / 86400000);
+      }
+
+      function fmtDateShort(s) {
+        if (!s) return "未定";
+        return s.replace(/-/g, "/");
+      }
+
+      function fmtYen(n, includeTax = false) {
+        const val = Number(n) || 0;
+        const v = includeTax ? Math.round(val * 1.1) : Math.round(val);
+        return `¥${v.toLocaleString("ja-JP")}`;
+      }
+
+      function cleanTel(phone) {
+        return String(phone || "").replace(/[^\d+]/g, "");
+      }
+
+      function getStatusMeta(id) {
+        return STATUS_LIST.find((s) => s.id === id) || STATUS_LIST[0];
+      }
+
+      function getDocStatusMeta(id) {
+        return DOC_STATUSES.find((s) => s.id === id) || DOC_STATUSES[0];
+      }
+
+      function createSampleProjects() {
+        const now = new Date().toISOString();
+        return [
+          {
+            id: "prj_cw_001",
+            code: "CW-2026-001",
+            name: "柏の葉ロードサイドカフェ新築工事",
+            workType: "S造店舗新築",
+            status: "in_progress",
+            address: "千葉県柏市若柴175-2",
+            scale: "S造 地上1階 / 延床 248㎡",
+            manager: "高橋 翔太",
+            startDate: "2026-10-15",
+            endDate: "2027-02-28",
+            progress: 58,
+            contractAmount: 68500000,
+            changeAmountNote: "外部サイン基礎増設（+120万円見積提出済）",
+            client: {
+              company: "株式会社グリーンビーンズダイニング",
+              person: "中村 誠司",
+              phone: "04-7123-4567",
+              email: "nakamura@greenbeans.example.jp"
+            },
+            designer: {
+              company: "アトリエ北川一級建築士事務所",
+              person: "北川 裕子",
+              phone: "03-5555-2211",
+              email: "kitagawa@atelier-k.example.jp"
+            },
+            contacts: [
+              { id: "cnt_1", role: "地主・隣接管理者", company: "柏開発不動産", person: "山本 課長", phone: "04-7199-8800", email: "" }
+            ],
+            siteRules: {
+              keyBox: "仮設事務所入口 キーボックス【4829】 / 門扉南京錠【1015】",
+              parkingAccess: "敷地西側より進入（4t車まで可・10tは要誘導員2名）。作業時間 8:00〜18:00（日祝休工）",
+              neighborNotes: "北側マンション住民へ毎月25日に翌月工程表をポスティング。重機搬入時は朝7:45前待機禁止。"
+            },
+            documents: [
+              { id: "doc_101", category: "契約書", title: "工事請負契約書（原本回収済）", status: "ready", url: "", note: "出来高3回払い（着工30%・上棟30%・引渡40%）", updatedAt: "2026-10-05" },
+              { id: "doc_102", category: "確認申請・届出", title: "建築確認済証・道路使用許可", status: "submitted", url: "", note: "柏警察署 許可番号 第2026-884号", updatedAt: "2026-10-12" },
+              { id: "doc_103", category: "施工図", title: "鉄骨製作図・アンカーボルト図", status: "submitted", url: "", note: "設計承認印受領済", updatedAt: "2026-11-02" },
+              { id: "doc_104", category: "工程表", title: "月間工程表（2027年1月版）", status: "review", url: "", note: "厨房機器搬入日をオーナー最終確認中", updatedAt: "2026-12-20" },
+              { id: "doc_105", category: "竣工書類", title: "完了検査申請書・保証書一式", status: "missing", url: "", note: "2月上旬までに準備", updatedAt: "2026-12-10" }
+            ],
+            memos: [
+              { id: "mm_1", date: "2026-12-23 15:30", text: "屋根折板葺き完了。サッシ搬入は1/6朝8:30確定（アルミ建具・鈴木さん確認済）" },
+              { id: "mm_2", date: "2026-12-18 11:10", text: "施主定例：カウンター高さH=950→H=900へ変更希望、設計図改訂待ち" }
+            ],
+            updatedAt: now,
+            deleted: false
+          },
+          {
+            id: "prj_cw_002",
+            code: "CW-2026-002",
+            name: "南青山LUMINA 1Fアパレル店舗改修",
+            workType: "店舗改修",
+            status: "handover",
+            address: "東京都港区南青山5-8-14 青山テラスビル1F",
+            scale: "RC造 1階テナント / 112㎡",
+            manager: "佐藤 健一",
+            startDate: "2026-11-01",
+            endDate: "2027-01-10",
+            progress: 88,
+            contractAmount: 19800000,
+            changeAmountNote: "既存排水縦管腐食に伴う更新（+68万円承認済）",
+            client: {
+              company: "株式会社ルミナリテール",
+              person: "佐々木 梨花",
+              phone: "03-6411-9020",
+              email: "sasaki@lumina-retail.example.jp"
+            },
+            designer: {
+              company: "STUDIO NOA",
+              person: "藤田 涼",
+              phone: "03-5789-3344",
+              email: "fujita@studionoa.example.jp"
+            },
+            contacts: [
+              { id: "cnt_2", role: "ビル管理会社", company: "青山プロパティ管理", person: "防災センター", phone: "03-3400-1122", email: "" }
+            ],
+            siteRules: {
+              keyBox: "防災センターにて作業員証と交換で店舗鍵借用（19:00返却厳守）",
+              parkingAccess: "地下荷捌き場 要事前予約（車高2.3m制限）。騒音作業は平日9:00〜17:00または21:00〜翌6:00",
+              neighborNotes: "2Fクリニック診療中（10:00〜13:00 / 14:30〜18:00）は振動・ハツリ作業禁止"
+            },
+            documents: [
+              { id: "doc_201", category: "契約書", title: "改修工事請負契約書", status: "ready", url: "", note: "", updatedAt: "2026-10-25" },
+              { id: "doc_202", category: "確認申請・届出", title: "防火対象物使用開始届・ビルB工事申請", status: "submitted", url: "", note: "消防検査 1/7 10:00予定", updatedAt: "2026-12-15" },
+              { id: "doc_203", category: "竣工書類", title: "引渡確認書・照明器具取説ファイル", status: "review", url: "", note: "1/8社内検査までに製本", updatedAt: "2026-12-22" }
+            ],
+            memos: [
+              { id: "mm_21", date: "2026-12-24 17:00", text: "左官モールテックス仕上げ完了、養生期間48時間。1/6クリーニング手配済。" }
+            ],
+            updatedAt: now,
+            deleted: false
+          },
+          {
+            id: "prj_cw_003",
+            code: "CW-2026-003",
+            name: "船橋駅前デンタルクリニック内装新装",
+            workType: "内装改修",
+            status: "contracted",
+            address: "千葉県船橋市本町4-3-18 船橋フロントビル3F",
+            scale: "S造 3階テナント / 136㎡",
+            manager: "高橋 翔太",
+            startDate: "2027-01-18",
+            endDate: "2027-03-25",
+            progress: 12,
+            contractAmount: 24200000,
+            changeAmountNote: "X線室鉛ボード仕様確定待ち",
+            client: {
+              company: "医療法人社団 船橋スマイル歯科",
+              person: "院長 渡辺 隆",
+              phone: "047-422-7788",
+              email: "watanabe@funabashi-smile.example.jp"
+            },
+            designer: {
+              company: "メディカル空間設計株式会社",
+              person: "小川 真一",
+              phone: "03-5201-6677",
+              email: "ogawa@med-space.example.jp"
+            },
+            contacts: [],
+            siteRules: {
+              keyBox: "着工前オリエンテーション（1/12）にて鍵受領予定",
+              parkingAccess: "近隣コインパーキング利用（駅前ロータリー停車不可）。人荷用EV養生必須。",
+              neighborNotes: "下階（2F学習塾）夕方16時以降は静粛作業のみ"
+            },
+            documents: [
+              { id: "doc_301", category: "契約書", title: "工事請負契約書", status: "ready", url: "", note: "12/20締結済", updatedAt: "2026-12-20" },
+              { id: "doc_302", category: "設計図面", title: "実施設計図・歯科ユニット給排水図", status: "review", url: "", note: "メーカー配管図の最終版待ち", updatedAt: "2026-12-22" },
+              { id: "doc_303", category: "確認申請・届出", title: "ビル工事申請・保健所事前協議図", status: "missing", url: "", note: "1/8までにビル管理提出", updatedAt: "2026-12-21" },
+              { id: "doc_304", category: "工程表", title: "全体工程表（医療機器搬入含む）", status: "missing", url: "", note: "1/10施主提出", updatedAt: "2026-12-21" }
+            ],
+            memos: [
+              { id: "mm_31", date: "2026-12-22 14:20", text: "既存床スラブのコア抜き可否をビル管理へ確認依頼中。" }
+            ],
+            updatedAt: now,
+            deleted: false
+          }
+        ];
+      }
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && Array.isArray(parsed.projects)) {
+              return {
+                includeTax: !!parsed.includeTax,
+                projects: parsed.projects
+              };
+            }
+          }
+        } catch (e) {}
+        return {
+          includeTax: false,
+          projects: createSampleProjects()
+        };
+      }
+
+      let state = loadState();
+
+      const ui = {
+        tab: "list",          // list | calendar | docs | settings
+        selectedId: null,     // project detail view if non-null
+        detailTab: "overview",// overview | contacts | docs | memos
+        search: "",
+        statusFilter: "all",
+        typeFilter: "all",
+        sortBy: "end_asc",    // end_asc | code_desc | amount_desc | updated_desc
+        viewMode: "auto",     // auto | card | table
+        docFilter: "incomplete", // incomplete | all
+        bannerDismissed: localStorage.getItem(BANNER_DISMISS_KEY) === "1"
+      };
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            schema: "camel-works-projects-v1",
+            updatedAt: new Date().toISOString(),
+            includeTax: state.includeTax,
+            projects: state.projects
+          }));
+        } catch (e) {
+          toast("保存容量が上限に近づいています。不要な添付画像を整理してください。", "err");
+        }
+      }
+
+      let toastTimer = null;
+      function toast(msg, type = "ok") {
+        const root = document.getElementById("toast-root");
+        if (!root) return;
+        const color = type === "err" ? "bg-rose-700" : "bg-[#0F2540]";
+        root.innerHTML = `<div class="animate-in ${color} text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg whitespace-nowrap max-w-[90vw] truncate">${esc(msg)}</div>`;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { root.innerHTML = ""; }, 2600);
+      }
+
+      function nextProjectCode() {
+        const year = new Date().getFullYear();
+        const re = new RegExp(`^CW-${year}-(\\d+)$`);
+        let maxN = 0;
+        for (const p of state.projects) {
+          const m = String(p.code || "").match(re);
+          if (m) maxN = Math.max(maxN, parseInt(m[1], 10));
+        }
+        return `CW-${year}-${String(maxN + 1).padStart(3, "0")}`;
+      }
+
+      function activeProjects() {
+        return state.projects.filter((p) => !p.deleted);
+      }
+
+      function trashedProjects() {
+        return state.projects.filter((p) => p.deleted);
+      }
+
+      function getFilteredProjects() {
+        const q = ui.search.trim().toLowerCase();
+        let list = activeProjects().filter((p) => {
+          if (ui.statusFilter === "pre") {
+            if (p.status !== "lead" && p.status !== "estimating") return false;
+          } else if (ui.statusFilter !== "all" && p.status !== ui.statusFilter) {
+            return false;
+          }
+          if (ui.typeFilter !== "all" && p.workType !== ui.typeFilter) return false;
+          if (q) {
+            const hay = [
+              p.code, p.name, p.address, p.workType, p.manager,
+              p.client?.company, p.client?.person,
+              p.designer?.company, p.designer?.person
+            ].join(" ").toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        list.sort((a, b) => {
+          if (ui.sortBy === "end_asc") {
+            return (a.endDate || "9999-99-99").localeCompare(b.endDate || "9999-99-99");
+          }
+          if (ui.sortBy === "code_desc") {
+            return (b.code || "").localeCompare(a.code || "");
+          }
+          if (ui.sortBy === "amount_desc") {
+            return (Number(b.contractAmount) || 0) - (Number(a.contractAmount) || 0);
+          }
+          return (b.updatedAt || "").localeCompare(a.updatedAt || "");
+        });
+        return list;
+      }
+
+      function remainBadge(p) {
+        if (p.status === "completed") {
+          return `<span class="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">竣工済</span>`;
+        }
+        if (p.status === "lost") {
+          return `<span class="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-500">停止</span>`;
+        }
+        const today = todayStr();
+        const toStart = diffDays(today, p.startDate);
+        const toEnd = diffDays(today, p.endDate);
+        if (toStart !== null && toStart > 0) {
+          return `<span class="inline-flex items-center rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-700">着工まで ${toStart}日</span>`;
+        }
+        if (toEnd === null) return "";
+        if (toEnd < 0) {
+          return `<span class="inline-flex items-center rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">${Math.abs(toEnd)}日超過</span>`;
+        }
+        if (toEnd === 0) {
+          return `<span class="inline-flex items-center rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">本日竣工</span>`;
+        }
+        if (toEnd <= 14) {
+          return `<span class="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">残り ${toEnd}日</span>`;
+        }
+        return `<span class="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">残り ${toEnd}日</span>`;
+      }
+
+      function isStandaloneMode() {
+        return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+      }
+
+      function renderInstallBanner() {
+        if (ui.bannerDismissed || isStandaloneMode()) return "";
+        return `
+          <div class="no-print mx-auto max-w-5xl w-full px-3 pt-3 md:hidden">
+            <div class="flex items-center justify-between gap-2 rounded-xl bg-[#0F2540] text-white px-3.5 py-2.5 shadow-sm">
+              <div class="text-xs leading-snug">
+                <div class="font-bold text-[#F3D283]">iPhoneホーム画面に追加できます</div>
+                <div class="text-[11px] text-slate-200 mt-0.5">Safari下の「□↑」→「ホーム画面に追加」で専用アプリ化</div>
+              </div>
+              <button data-dismiss-banner="1" class="shrink-0 rounded-lg bg-white/15 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-white/25">閉じる</button>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderHeader() {
+        const selected = ui.selectedId ? state.projects.find((p) => p.id === ui.selectedId) : null;
+        if (selected) {
+          return `
+            <header class="no-print sticky top-0 z-30 bg-[#0F2540] text-white shadow-sm safe-top">
+              <div class="mx-auto max-w-5xl px-3 sm:px-5 pb-3 flex items-center justify-between gap-2">
+                <button data-back-list="1" class="flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20 active:scale-95 transition">
+                  <span>←</span><span>一覧へ</span>
+                </button>
+                <div class="min-w-0 text-center flex-1">
+                  <div class="text-[10px] tracking-wider text-slate-300 font-semibold">${esc(selected.code)}</div>
+                  <div class="text-xs sm:text-sm font-bold truncate">${esc(selected.name)}</div>
+                </div>
+                <button data-edit-project="${selected.id}" class="rounded-lg bg-[#D4A84B] text-[#0F2540] px-3 py-2 text-xs font-extrabold hover:brightness-105 active:scale-95 transition">
+                  編集
+                </button>
+              </div>
+            </header>
+          `;
+        }
+
+        return `
+          <header class="no-print sticky top-0 z-30 bg-[#0F2540] text-white shadow-sm safe-top">
+            <div class="mx-auto max-w-5xl px-3 sm:px-5 pb-3 flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <img src="./icons/icon-192.png" alt="CW" class="w-8 h-8 rounded-lg ring-1 ring-white/20 shrink-0" />
+                <div class="min-w-0">
+                  <div class="text-[10px] tracking-widest text-[#E6C57A] font-bold leading-none">CAMEL WORKS</div>
+                  <div class="text-sm sm:text-base font-extrabold tracking-tight leading-tight truncate">案件管理</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button data-toggle-tax="1" class="rounded-lg border border-white/25 bg-white/10 px-2.5 py-1.5 text-[11px] font-bold hover:bg-white/20 active:scale-95 transition">
+                  ${state.includeTax ? "税込表示" : "税抜表示"}
+                </button>
+                <button data-open-new="1" class="rounded-lg bg-[#D4A84B] text-[#0F2540] px-3 py-1.5 text-xs font-extrabold shadow-sm hover:brightness-105 active:scale-95 transition">
+                  ＋ 新規案件
+                </button>
+              </div>
+            </div>
+            <div class="hidden md:block border-t border-white/10 bg-[#0B1C31]">
+              <div class="mx-auto max-w-5xl px-5 flex items-center gap-1">
+                ${[
+                  ["list", "案件一覧"],
+                  ["calendar", "工期カレンダー"],
+                  ["docs", "書類チェック"],
+                  ["settings", "データ・設定"]
+                ].map(([k, label]) => `
+                  <button data-tab="${k}" class="px-4 py-2.5 text-xs font-bold border-b-2 transition ${ui.tab === k ? "border-[#D4A84B] text-white" : "border-transparent text-slate-300 hover:text-white"}">
+                    ${label}
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+          </header>
+        `;
+      }
+
+      function renderBottomNav() {
+        if (ui.selectedId) return "";
+        const missingDocsCount = activeProjects()
+          .filter((p) => p.status !== "completed" && p.status !== "lost")
+          .reduce((sum, p) => sum + (p.documents || []).filter((d) => d.status === "missing" || d.status === "review").length, 0);
+
+        const items = [
+          { k: "list", label: "案件一覧", icon: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 7h18M3 12h18M3 17h18"/></svg>` },
+          { k: "calendar", label: "工期", icon: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>` },
+          { k: "docs", label: "書類", badge: missingDocsCount, icon: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>` },
+          { k: "settings", label: "設定", icon: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>` }
+        ];
+
+        return `
+          <nav class="no-print md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 safe-bottom shadow-[0_-4px_16px_rgba(15,37,64,0.06)]">
+            <div class="grid grid-cols-4 px-1 pt-1.5">
+              ${items.map((it) => {
+                const active = ui.tab === it.k;
+                return `
+                  <button data-tab="${it.k}" class="relative flex flex-col items-center justify-center py-1 rounded-lg transition ${active ? "text-[#0F2540] font-extrabold" : "text-slate-400 font-medium"}">
+                    <div class="relative">
+                      ${it.icon}
+                      ${it.badge > 0 ? `<span class="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">${it.badge}</span>` : ""}
+                    </div>
+                    <span class="text-[10px] mt-0.5">${it.label}</span>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+          </nav>
+        `;
+      }
+
+      function renderListView() {
+        const all = activeProjects();
+        const inProgressCount = all.filter((p) => p.status === "in_progress" || p.status === "handover").length;
+        const activeContractTotal = all
+          .filter((p) => ["contracted", "in_progress", "handover"].includes(p.status))
+          .reduce((s, p) => s + (Number(p.contractAmount) || 0), 0);
+        const today = todayStr();
+        const soonCount = all.filter((p) => {
+          if (p.status === "completed" || p.status === "lost") return false;
+          const d = diffDays(today, p.endDate);
+          return d !== null && d <= 30;
+        }).length;
+
+        const filtered = getFilteredProjects();
+        const isTable = ui.viewMode === "table";
+
+        const filterChips = [
+          { k: "all", label: `すべて (${all.length})` },
+          { k: "in_progress", label: `施工中 (${all.filter((p) => p.status === "in_progress").length})` },
+          { k: "handover", label: `検査・引渡 (${all.filter((p) => p.status === "handover").length})` },
+          { k: "contracted", label: `契約済 (${all.filter((p) => p.status === "contracted").length})` },
+          { k: "pre", label: `見込・見積 (${all.filter((p) => p.status === "lead" || p.status === "estimating").length})` },
+          { k: "completed", label: `完了 (${all.filter((p) => p.status === "completed").length})` }
+        ];
+
+        return `
+          <div class="mx-auto max-w-5xl w-full px-3 sm:px-5 pt-3 pb-28 md:pb-12 space-y-3.5 animate-in">
+            <!-- KPI Row -->
+            <div class="grid grid-cols-3 gap-2 sm:gap-3">
+              <button data-status-chip="in_progress" class="text-left rounded-2xl bg-white p-3 sm:p-4 border border-slate-200/80 shadow-sm hover:border-[#0F2540]/40 transition">
+                <div class="text-[11px] font-semibold text-slate-500">稼働中の現場</div>
+                <div class="mt-1 flex items-baseline gap-1">
+                  <span class="num text-xl sm:text-2xl font-extrabold text-[#0F2540]">${inProgressCount}</span>
+                  <span class="text-xs font-semibold text-slate-400">件</span>
+                </div>
+              </button>
+              <button data-status-chip="all" class="text-left rounded-2xl bg-white p-3 sm:p-4 border border-slate-200/80 shadow-sm hover:border-[#0F2540]/40 transition">
+                <div class="text-[11px] font-semibold text-slate-500">進行中 契約総額</div>
+                <div class="mt-1 num text-sm sm:text-xl font-extrabold text-[#0F2540] truncate">${fmtYen(activeContractTotal, state.includeTax)}</div>
+                <div class="text-[10px] text-slate-400">${state.includeTax ? "税込10%" : "税抜"}</div>
+              </button>
+              <button data-sort-soon="1" class="text-left rounded-2xl bg-white p-3 sm:p-4 border ${soonCount > 0 ? "border-amber-300 bg-amber-50/40" : "border-slate-200/80"} shadow-sm hover:border-[#0F2540]/40 transition">
+                <div class="text-[11px] font-semibold ${soonCount > 0 ? "text-amber-800" : "text-slate-500"}">30日以内 竣工</div>
+                <div class="mt-1 flex items-baseline gap-1">
+                  <span class="num text-xl sm:text-2xl font-extrabold ${soonCount > 0 ? "text-amber-700" : "text-[#0F2540]"}">${soonCount}</span>
+                  <span class="text-xs font-semibold text-slate-400">件</span>
+                </div>
+              </button>
+            </div>
+
+            <!-- Search & Controls -->
+            <div class="rounded-2xl bg-white p-3 border border-slate-200/80 shadow-sm space-y-2.5">
+              <div class="flex flex-col sm:flex-row gap-2">
+                <div class="relative flex-1">
+                  <svg class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                  <input id="search-input" type="search" value="${esc(ui.search)}" placeholder="案件番号・工事名・住所・施主・担当者で検索" class="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-2 text-sm focus:bg-white focus:border-[#0F2540] focus:outline-none" />
+                </div>
+                <div class="flex items-center gap-2">
+                  <select id="type-filter" class="flex-1 sm:flex-none rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 focus:border-[#0F2540] focus:outline-none">
+                    <option value="all">工種：すべて</option>
+                    ${WORK_TYPES.map((t) => `<option value="${esc(t)}" ${ui.typeFilter === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+                  </select>
+                  <select id="sort-select" class="flex-1 sm:flex-none rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 focus:border-[#0F2540] focus:outline-none">
+                    <option value="end_asc" ${ui.sortBy === "end_asc" ? "selected" : ""}>竣工が近い順</option>
+                    <option value="code_desc" ${ui.sortBy === "code_desc" ? "selected" : ""}>案件番号 新しい順</option>
+                    <option value="amount_desc" ${ui.sortBy === "amount_desc" ? "selected" : ""}>契約金額 高い順</option>
+                    <option value="updated_desc" ${ui.sortBy === "updated_desc" ? "selected" : ""}>更新が新しい順</option>
+                  </select>
+                  <div class="hidden md:flex rounded-xl border border-slate-200 overflow-hidden bg-slate-50">
+                    <button data-view-mode="card" class="px-2.5 py-2 text-xs font-bold ${!isTable ? "bg-[#0F2540] text-white" : "text-slate-600 hover:bg-slate-100"}">カード</button>
+                    <button data-view-mode="table" class="px-2.5 py-2 text-xs font-bold ${isTable ? "bg-[#0F2540] text-white" : "text-slate-600 hover:bg-slate-100"}">一覧表</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Status Filter Chips -->
+              <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                ${filterChips.map((c) => `
+                  <button data-status-chip="${c.k}" class="shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition ${ui.statusFilter === c.k ? "bg-[#0F2540] text-white shadow-sm" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}">
+                    ${c.label}
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+
+            <!-- Project List -->
+            ${filtered.length === 0 ? `
+              <div class="rounded-2xl bg-white border border-dashed border-slate-300 p-10 text-center space-y-3">
+                <div class="text-sm font-bold text-slate-700">${all.length === 0 ? "まだ案件が登録されていません" : "条件に一致する案件がありません"}</div>
+                <div class="text-xs text-slate-500">${all.length === 0 ? "右上の「＋ 新規案件」から最初の現場を登録してください。" : "検索キーワードやステータス絞り込みを解除してみてください。"}</div>
+                <div class="pt-1 flex justify-center gap-2">
+                  ${all.length === 0
+                    ? `<button data-open-new="1" class="rounded-xl bg-[#0F2540] text-white px-4 py-2.5 text-xs font-bold">＋ 新規案件を登録</button>`
+                    : `<button data-reset-filters="1" class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700">絞り込みをクリア</button>`
+                  }
+                </div>
+              </div>
+            ` : isTable ? renderProjectsTable(filtered) : renderProjectsCards(filtered)}
+          </div>
+        `;
+      }
+
+      function renderProjectsCards(list) {
+        return `
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            ${list.map((p) => {
+              const st = getStatusMeta(p.status);
+              const pendingDocs = (p.documents || []).filter((d) => d.status === "missing" || d.status === "review").length;
+              const mapUrl = p.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address)}` : "";
+              const tel = cleanTel(p.client?.phone);
+              return `
+                <article data-open-detail="${p.id}" class="cursor-pointer rounded-2xl bg-white border border-slate-200/90 shadow-sm hover:border-[#0F2540]/50 hover:shadow-md transition p-4 flex flex-col justify-between gap-3 active:scale-[0.995]">
+                  <div class="space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="num text-[11px] font-extrabold text-[#0F2540] bg-slate-100 px-2 py-0.5 rounded-md">${esc(p.code)}</span>
+                        <span class="text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md">${esc(p.workType)}</span>
+                      </div>
+                      <span class="shrink-0 inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ring-1 ${st.bg} ${st.text} ${st.ring}">${st.label}</span>
+                    </div>
+
+                    <div>
+                      <h3 class="text-[15px] font-extrabold text-slate-900 leading-snug">${esc(p.name)}</h3>
+                      <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
+                        <span>施主：${esc(p.client?.company || "未設定")}</span>
+                        <span>担当：${esc(p.manager || "未設定")}</span>
+                      </div>
+                    </div>
+
+                    ${p.address ? `
+                      <div class="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600">
+                        <span class="truncate">📍 ${esc(p.address)}</span>
+                        <a href="${mapUrl}" target="_blank" rel="noopener" data-stop-prop="1" class="shrink-0 rounded-lg bg-white border border-slate-200 px-2 py-1 text-[11px] font-bold text-[#1B3B6F] hover:bg-slate-100">地図</a>
+                      </div>
+                    ` : ""}
+
+                    <!-- Schedule & Progress -->
+                    <div class="space-y-1.5 pt-0.5">
+                      <div class="flex items-center justify-between gap-2 text-xs">
+                        <span class="num text-slate-600 font-medium">${fmtDateShort(p.startDate)} 〜 ${fmtDateShort(p.endDate)}</span>
+                        ${remainBadge(p)}
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <div class="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden">
+                          <div class="h-full rounded-full transition-all" style="width:${Math.min(100, Math.max(0, Number(p.progress) || 0))}%; background:${st.bar};"></div>
+                        </div>
+                        <span class="num text-[11px] font-bold text-slate-600 w-9 text-right">${Number(p.progress) || 0}%</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Footer -->
+                  <div class="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+                    <div>
+                      <div class="text-[10px] text-slate-400 font-semibold">契約金額（${state.includeTax ? "税込" : "税抜"}）</div>
+                      <div class="num text-base font-extrabold text-[#0F2540]">${fmtYen(p.contractAmount, state.includeTax)}</div>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                      ${pendingDocs > 0 ? `<span class="rounded-lg bg-rose-50 text-rose-700 border border-rose-200 px-2 py-1 text-[11px] font-bold">未済書類 ${pendingDocs}</span>` : `<span class="rounded-lg bg-emerald-50 text-emerald-700 px-2 py-1 text-[11px] font-bold">書類OK</span>`}
+                      ${tel ? `<a href="tel:${tel}" data-stop-prop="1" class="rounded-lg bg-[#0F2540] text-white px-2.5 py-1.5 text-[11px] font-bold hover:bg-[#1B3B6F]">☎ 施主</a>` : ""}
+                    </div>
+                  </div>
+                </article>
+              `;
+            }).join("")}
+          </div>
+        `;
+      }
+
+      function renderProjectsTable(list) {
+        return `
+          <div class="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-x-auto">
+            <table class="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr class="bg-[#0F2540] text-white">
+                  <th class="px-3.5 py-3 font-bold">案件番号 / 工事名称</th>
+                  <th class="px-3 py-3 font-bold">ステータス</th>
+                  <th class="px-3 py-3 font-bold">施主 / 担当</th>
+                  <th class="px-3 py-3 font-bold">工期 / 進捗</th>
+                  <th class="px-3 py-3 font-bold text-right">契約金額(${state.includeTax ? "税込" : "税抜"})</th>
+                  <th class="px-3 py-3 font-bold text-center">未済書類</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${list.map((p) => {
+                  const st = getStatusMeta(p.status);
+                  const pendingDocs = (p.documents || []).filter((d) => d.status === "missing" || d.status === "review").length;
+                  return `
+                    <tr data-open-detail="${p.id}" class="cursor-pointer hover:bg-slate-50 transition">
+                      <td class="px-3.5 py-3">
+                        <div class="flex items-center gap-1.5">
+                          <span class="num font-extrabold text-[#0F2540]">${esc(p.code)}</span>
+                          <span class="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">${esc(p.workType)}</span>
+                        </div>
+                        <div class="font-bold text-slate-900 mt-0.5">${esc(p.name)}</div>
+                        <div class="text-[11px] text-slate-500 truncate max-w-xs">${esc(p.address || "")}</div>
+                      </td>
+                      <td class="px-3 py-3 whitespace-nowrap">
+                        <span class="inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ring-1 ${st.bg} ${st.text} ${st.ring}">${st.label}</span>
+                      </td>
+                      <td class="px-3 py-3">
+                        <div class="font-semibold text-slate-800">${esc(p.client?.company || "-")}</div>
+                        <div class="text-[11px] text-slate-500">担当：${esc(p.manager || "-")}</div>
+                      </td>
+                      <td class="px-3 py-3 whitespace-nowrap">
+                        <div class="num text-slate-700">${fmtDateShort(p.startDate)} 〜 ${fmtDateShort(p.endDate)}</div>
+                        <div class="mt-1 flex items-center gap-2">
+                          <div class="w-24 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full" style="width:${Number(p.progress) || 0}%; background:${st.bar};"></div></div>
+                          <span class="num text-[11px] font-bold text-slate-600">${Number(p.progress) || 0}%</span>
+                        </div>
+                      </td>
+                      <td class="px-3 py-3 text-right whitespace-nowrap num font-extrabold text-[#0F2540]">${fmtYen(p.contractAmount, state.includeTax)}</td>
+                      <td class="px-3 py-3 text-center whitespace-nowrap">
+                        ${pendingDocs > 0 ? `<span class="rounded-full bg-rose-50 text-rose-700 px-2 py-0.5 font-bold">${pendingDocs}件</span>` : `<span class="text-emerald-600 font-bold">済</span>`}
+                      </td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+        `;
+      }
+
+      function renderDetailView(p) {
+        const st = getStatusMeta(p.status);
+        const mapUrl = p.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address)}` : "";
+        const net = Number(p.contractAmount) || 0;
+        const tax = Math.round(net * 0.1);
+        const gross = net + tax;
+        const docs = p.documents || [];
+        const pendingDocs = docs.filter((d) => d.status === "missing" || d.status === "review").length;
+
+        return `
+          <div class="mx-auto max-w-4xl w-full px-3 sm:px-5 pt-3 pb-16 space-y-3.5 animate-in">
+            <!-- Top Summary & Instant Status / Progress -->
+            <div class="rounded-2xl bg-white border border-slate-200 shadow-sm p-4 space-y-3.5">
+              <div class="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="num text-xs font-extrabold text-[#0F2540] bg-slate-100 px-2 py-0.5 rounded-md">${esc(p.code)}</span>
+                    <span class="text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md">${esc(p.workType)}</span>
+                    ${remainBadge(p)}
+                  </div>
+                  <h2 class="mt-1.5 text-lg font-extrabold text-slate-900 leading-snug">${esc(p.name)}</h2>
+                  ${p.scale ? `<div class="text-xs text-slate-500 mt-0.5">${esc(p.scale)}</div>` : ""}
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button data-dup-project="${p.id}" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">複製</button>
+                  <button data-del-project="${p.id}" class="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100">削除</button>
+                </div>
+              </div>
+
+              <!-- 1-tap Status Switcher -->
+              <div>
+                <div class="text-[11px] font-bold text-slate-500 mb-1.5">ステータス（タップで即切替）</div>
+                <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  ${STATUS_LIST.map((s) => `
+                    <button data-set-status="${s.id}" data-pid="${p.id}" class="shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition ${p.status === s.id ? "bg-[#0F2540] text-white shadow-sm" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}">
+                      ${s.label}
+                    </button>
+                  `).join("")}
+                </div>
+              </div>
+
+              <!-- Progress Slider -->
+              <div class="rounded-xl bg-slate-50 p-3 space-y-1.5">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-bold text-slate-700">現場進捗率</span>
+                  <span id="progress-label" class="num text-sm font-extrabold text-[#0F2540]">${Number(p.progress) || 0}%</span>
+                </div>
+                <input id="progress-slider" data-pid="${p.id}" type="range" min="0" max="100" step="1" value="${Number(p.progress) || 0}" class="w-full accent-[#0F2540] h-2 cursor-pointer" />
+              </div>
+            </div>
+
+            <!-- Sub Tabs -->
+            <div class="grid grid-cols-4 gap-1 rounded-xl bg-slate-200/70 p-1">
+              ${[
+                ["overview", "概要・金額"],
+                ["contacts", "関係者"],
+                ["docs", `書類${pendingDocs > 0 ? `(${pendingDocs})` : ""}`],
+                ["memos", `現場メモ`]
+              ].map(([k, label]) => `
+                <button data-detail-tab="${k}" class="rounded-lg py-2 text-xs font-extrabold transition ${ui.detailTab === k ? "bg-white text-[#0F2540] shadow-sm" : "text-slate-600 hover:text-slate-900"}">
+                  ${label}
+                </button>
+              `).join("")}
+            </div>
+
+            <!-- Sub Tab Body -->
+            ${ui.detailTab === "overview" ? `
+              <div class="space-y-3">
+                <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+                  <div class="text-xs font-extrabold text-[#0F2540]">契約金額</div>
+                  <div class="grid grid-cols-3 gap-2 text-center">
+                    <div class="rounded-xl bg-slate-50 p-2.5">
+                      <div class="text-[10px] font-semibold text-slate-500">税抜契約額</div>
+                      <div class="num text-sm sm:text-base font-extrabold text-slate-900 mt-0.5">${fmtYen(net, false)}</div>
+                    </div>
+                    <div class="rounded-xl bg-slate-50 p-2.5">
+                      <div class="text-[10px] font-semibold text-slate-500">消費税(10%)</div>
+                      <div class="num text-sm sm:text-base font-bold text-slate-700 mt-0.5">${fmtYen(tax, false)}</div>
+                    </div>
+                    <div class="rounded-xl bg-[#0F2540] text-white p-2.5">
+                      <div class="text-[10px] font-semibold text-[#E6C57A]">税込合計</div>
+                      <div class="num text-sm sm:text-base font-extrabold mt-0.5">${fmtYen(gross, false)}</div>
+                    </div>
+                  </div>
+                  ${p.changeAmountNote ? `
+                    <div class="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+                      <span class="font-bold">追加・変更メモ：</span>${esc(p.changeAmountNote)}
+                    </div>
+                  ` : ""}
+                </div>
+
+                <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+                  <div class="text-xs font-extrabold text-[#0F2540]">基本情報・現場アクセス</div>
+                  <dl class="divide-y divide-slate-100 text-xs">
+                    <div class="py-2.5 flex justify-between gap-3">
+                      <dt class="text-slate-500 shrink-0">工期</dt>
+                      <dd class="num font-bold text-slate-900 text-right">${fmtDateShort(p.startDate)} 〜 ${fmtDateShort(p.endDate)}</dd>
+                    </div>
+                    <div class="py-2.5 flex justify-between gap-3">
+                      <dt class="text-slate-500 shrink-0">担当監督</dt>
+                      <dd class="font-bold text-slate-900 text-right">${esc(p.manager || "未設定")}</dd>
+                    </div>
+                    <div class="py-2.5 flex justify-between gap-3">
+                      <dt class="text-slate-500 shrink-0">工事種別 / 規模</dt>
+                      <dd class="font-bold text-slate-900 text-right">${esc(p.workType)}${p.scale ? ` / ${esc(p.scale)}` : ""}</dd>
+                    </div>
+                    <div class="py-2.5 space-y-2">
+                      <div class="flex justify-between gap-3">
+                        <dt class="text-slate-500 shrink-0">工事住所</dt>
+                        <dd class="font-bold text-slate-900 text-right">${esc(p.address || "未設定")}</dd>
+                      </div>
+                      ${p.address ? `
+                        <div class="flex gap-2 pt-1">
+                          <a href="${mapUrl}" target="_blank" rel="noopener" class="flex-1 text-center rounded-xl bg-[#0F2540] text-white py-2 text-xs font-bold hover:bg-[#1B3B6F]">📍 Googleマップで経路案内</a>
+                          <button data-copy-text="${esc(p.address)}" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">住所コピー</button>
+                        </div>
+                      ` : ""}
+                    </div>
+                  </dl>
+                </div>
+              </div>
+            ` : ui.detailTab === "contacts" ? renderDetailContacts(p)
+              : ui.detailTab === "docs" ? renderDetailDocs(p)
+              : renderDetailMemos(p)}
+          </div>
+        `;
+      }
+
+      function renderContactCard(badge, personObj, extraAction = "") {
+        const tel = cleanTel(personObj?.phone);
+        const email = personObj?.email || "";
+        return `
+          <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="rounded-md bg-[#0F2540]/10 text-[#0F2540] px-2 py-0.5 text-[11px] font-extrabold">${esc(badge)}</span>
+              ${extraAction}
+            </div>
+            <div>
+              <div class="text-sm font-extrabold text-slate-900">${esc(personObj?.company || "未設定")}</div>
+              <div class="text-xs text-slate-600 mt-0.5">担当者：${esc(personObj?.person || "未設定")}</div>
+            </div>
+            <div class="flex flex-wrap gap-2 pt-1">
+              ${tel ? `<a href="tel:${tel}" class="flex-1 min-w-[130px] text-center rounded-xl bg-emerald-600 text-white py-2.5 px-3 text-xs font-bold hover:bg-emerald-700 active:scale-95 transition">☎ ${esc(personObj.phone)}</a>` : `<span class="text-xs text-slate-400">電話番号未登録</span>`}
+              ${email ? `<a href="mailto:${esc(email)}" class="flex-1 min-w-[130px] text-center rounded-xl border border-slate-300 bg-white text-slate-800 py-2.5 px-3 text-xs font-bold hover:bg-slate-50">✉ メール送信</a>` : ""}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderDetailContacts(p) {
+        const extras = p.contacts || [];
+        return `
+          <div class="space-y-3">
+            ${renderContactCard("発注者（施主）", p.client)}
+            ${renderContactCard("設計者・監理者", p.designer)}
+            ${extras.map((c) => renderContactCard(c.role || "その他関係者", c, `<button data-del-contact="${c.id}" data-pid="${p.id}" class="text-[11px] font-bold text-rose-600 hover:underline">削除</button>`)).join("")}
+            <button data-open-add-contact="${p.id}" class="w-full rounded-2xl border-2 border-dashed border-slate-300 bg-white py-3 text-xs font-extrabold text-[#0F2540] hover:border-[#0F2540] hover:bg-slate-50 transition">
+              ＋ 関係者を追加（管理会社・ビルオーナー・近隣窓口など）
+            </button>
+          </div>
+        `;
+      }
+
+      function renderDetailDocs(p) {
+        const docs = p.documents || [];
+        return `
+          <div class="space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-xs text-slate-500 font-semibold">ステータスをタップすると順番に切り替わります</div>
+              <button data-open-add-doc="${p.id}" class="shrink-0 rounded-xl bg-[#0F2540] text-white px-3.5 py-2 text-xs font-bold hover:bg-[#1B3B6F]">＋ 書類追加</button>
+            </div>
+
+            ${docs.length === 0 ? `
+              <div class="rounded-2xl bg-white border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">
+                関連書類はまだ登録されていません。「＋ 書類追加」から契約書・図面・申請書などを管理できます。
+              </div>
+            ` : `
+              <div class="space-y-2">
+                ${docs.map((d) => {
+                  const ds = getDocStatusMeta(d.status);
+                  return `
+                    <div class="rounded-2xl bg-white border border-slate-200 p-3.5 space-y-2">
+                      <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                          <span class="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">${esc(d.category)}</span>
+                          <div class="text-sm font-bold text-slate-900 mt-1">${esc(d.title)}</div>
+                          ${d.note ? `<div class="text-xs text-slate-500 mt-0.5">${esc(d.note)}</div>` : ""}
+                        </div>
+                        <button data-cycle-doc="${d.id}" data-pid="${p.id}" class="shrink-0 rounded-full border px-3 py-1 text-xs font-extrabold active:scale-95 transition ${ds.cls}">
+                          ${ds.label}
+                        </button>
+                      </div>
+                      <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-[11px]">
+                        <div class="flex items-center gap-2 flex-wrap">
+                          ${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener" class="rounded-lg bg-sky-50 text-sky-800 px-2.5 py-1 font-bold hover:bg-sky-100">🔗 リンクを開く</a>` : ""}
+                          ${d.attachment ? `<button data-preview-doc="${d.id}" data-pid="${p.id}" class="rounded-lg bg-[#0F2540]/10 text-[#0F2540] px-2.5 py-1 font-bold">📎 ${esc(d.attachmentName || "添付を見る")}</button>` : ""}
+                          <span class="text-slate-400">更新: ${esc(d.updatedAt || "-")}</span>
+                        </div>
+                        <button data-del-doc="${d.id}" data-pid="${p.id}" class="text-rose-600 font-bold hover:underline">削除</button>
+                      </div>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            `}
+          </div>
+        `;
+      }
+
+      function renderDetailMemos(p) {
+        const rules = p.siteRules || { keyBox: "", parkingAccess: "", neighborNotes: "" };
+        const memos = p.memos || [];
+        return `
+          <div class="space-y-3.5">
+            <!-- Site Rules -->
+            <form id="site-rules-form" data-pid="${p.id}" class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <div class="text-xs font-extrabold text-[#0F2540]">現場基本ルール（毎日確認する情報）</div>
+                <button type="submit" class="rounded-lg bg-[#0F2540] text-white px-3 py-1.5 text-xs font-bold hover:bg-[#1B3B6F]">保存</button>
+              </div>
+              <label class="block space-y-1">
+                <span class="text-[11px] font-bold text-slate-600">🔑 鍵・キーボックス情報</span>
+                <input name="keyBox" value="${esc(rules.keyBox)}" placeholder="例：事務所入口キーボックス【1234】" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:bg-white focus:border-[#0F2540] focus:outline-none" />
+              </label>
+              <label class="block space-y-1">
+                <span class="text-[11px] font-bold text-slate-600">🚚 駐車場・搬入ルート・作業時間</span>
+                <textarea name="parkingAccess" rows="2" placeholder="例：4t車まで進入可・作業8:00〜18:00" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:bg-white focus:border-[#0F2540] focus:outline-none">${esc(rules.parkingAccess)}</textarea>
+              </label>
+              <label class="block space-y-1">
+                <span class="text-[11px] font-bold text-slate-600">🏘 近隣・管理組合の注意事項</span>
+                <textarea name="neighborNotes" rows="2" placeholder="例：騒音作業の禁止時間帯、挨拶ルールなど" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:bg-white focus:border-[#0F2540] focus:outline-none">${esc(rules.neighborNotes)}</textarea>
+              </label>
+            </form>
+
+            <!-- Quick Memo Log -->
+            <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+              <div class="text-xs font-extrabold text-[#0F2540]">現場メモ履歴（打合せ・備忘録）</div>
+              <form id="quick-memo-form" data-pid="${p.id}" class="flex gap-2">
+                <input name="text" required placeholder="気づいたこと・変更事項をサッと記録..." class="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:bg-white focus:border-[#0F2540] focus:outline-none" />
+                <button type="submit" class="shrink-0 rounded-xl bg-[#0F2540] text-white px-4 py-2 text-xs font-bold hover:bg-[#1B3B6F]">追加</button>
+              </form>
+              ${memos.length === 0 ? `<div class="text-xs text-slate-400 text-center py-4">まだメモはありません</div>` : `
+                <div class="divide-y divide-slate-100">
+                  ${memos.map((m) => `
+                    <div class="py-2.5 flex items-start justify-between gap-2">
+                      <div>
+                        <div class="num text-[10px] font-bold text-slate-400">${esc(m.date)}</div>
+                        <div class="text-xs sm:text-sm text-slate-800 mt-0.5 whitespace-pre-wrap">${esc(m.text)}</div>
+                      </div>
+                      <button data-del-memo="${m.id}" data-pid="${p.id}" class="shrink-0 text-[11px] font-bold text-slate-400 hover:text-rose-600">削除</button>
+                    </div>
+                  `).join("")}
+                </div>
+              `}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderCalendarView() {
+        const list = activeProjects()
+          .filter((p) => p.status !== "lost" && p.startDate && p.endDate)
+          .sort((a, b) => a.startDate.localeCompare(b.startDate));
+
+        if (list.length === 0) {
+          return `
+            <div class="mx-auto max-w-5xl w-full px-3 sm:px-5 pt-4 pb-28">
+              <div class="rounded-2xl bg-white border border-dashed border-slate-300 p-10 text-center text-xs text-slate-500">
+                工期が設定された案件がありません。
+              </div>
+            </div>
+          `;
+        }
+
+        const starts = list.map((p) => parseDate(p.startDate).getTime());
+        const ends = list.map((p) => parseDate(p.endDate).getTime());
+        const minDate = new Date(Math.min(...starts));
+        minDate.setDate(1);
+        const maxDate = new Date(Math.max(...ends));
+        maxDate.setMonth(maxDate.getMonth() + 1, 0);
+
+        const totalMs = Math.max(86400000, maxDate.getTime() - minDate.getTime());
+        const todayMs = parseDate(todayStr()).getTime();
+        const todayPct = ((todayMs - minDate.getTime()) / totalMs) * 100;
+
+        // Months header
+        const months = [];
+        const cur = new Date(minDate.getFullYear(), minDate.getMonth(), 1);
+        while (cur <= maxDate) {
+          const mStart = cur.getTime();
+          const nextM = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
+          const mEnd = Math.min(nextM.getTime(), maxDate.getTime());
+          months.push({
+            label: `${cur.getFullYear()}/${cur.getMonth() + 1}月`,
+            widthPct: ((mEnd - mStart) / totalMs) * 100
+          });
+          cur.setMonth(cur.getMonth() + 1);
+        }
+
+        const upcoming = activeProjects()
+          .filter((p) => p.status !== "completed" && p.status !== "lost" && p.endDate)
+          .sort((a, b) => a.endDate.localeCompare(b.endDate));
+
+        return `
+          <div class="mx-auto max-w-5xl w-full px-3 sm:px-5 pt-3 pb-28 md:pb-12 space-y-4 animate-in">
+            <div class="rounded-2xl bg-white border border-slate-200 shadow-sm p-4 space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <h2 class="text-sm font-extrabold text-[#0F2540]">全現場 工期タイムライン</h2>
+                  <p class="text-[11px] text-slate-500">複数現場の重なりを一目で確認（バーをタップで詳細へ）</p>
+                </div>
+                <span class="text-[11px] font-bold text-rose-600">│ 赤線＝本日</span>
+              </div>
+
+              <div class="overflow-x-auto pb-2">
+                <div class="min-w-[540px] relative">
+                  <!-- Month Headers -->
+                  <div class="flex border-b border-slate-200 pb-1.5 text-[11px] font-bold text-slate-500">
+                    ${months.map((m) => `<div style="width:${m.widthPct}%" class="border-l border-slate-200 pl-1.5 truncate">${m.label}</div>`).join("")}
+                  </div>
+
+                  <!-- Bars -->
+                  <div class="relative mt-2 space-y-2.5">
+                    ${todayPct >= 0 && todayPct <= 100 ? `<div class="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-rose-500/80 z-10" style="left:${todayPct}%"></div>` : ""}
+                    ${list.map((p) => {
+                      const st = getStatusMeta(p.status);
+                      const sMs = parseDate(p.startDate).getTime();
+                      const eMs = parseDate(p.endDate).getTime();
+                      const leftPct = Math.max(0, ((sMs - minDate.getTime()) / totalMs) * 100);
+                      const widthPct = Math.max(4, ((eMs - sMs) / totalMs) * 100);
+                      return `
+                        <div data-open-detail="${p.id}" class="cursor-pointer group">
+                          <div class="flex items-center justify-between text-xs mb-1">
+                            <span class="font-bold text-slate-800 group-hover:text-[#0F2540] truncate pr-2">${esc(p.code)} ${esc(p.name)}</span>
+                            <span class="num text-[11px] text-slate-500 shrink-0">${fmtDateShort(p.startDate)}〜${fmtDateShort(p.endDate)}</span>
+                          </div>
+                          <div class="relative h-6 rounded-lg bg-slate-100 overflow-hidden">
+                            <div class="absolute top-0.5 bottom-0.5 rounded-md flex items-center px-2 text-[10px] font-bold text-white shadow-sm truncate" style="left:${leftPct}%; width:${widthPct}%; background:${st.bar};">
+                              ${st.label} ${Number(p.progress) || 0}%
+                            </div>
+                          </div>
+                        </div>
+                      `;
+                    }).join("")}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Upcoming Handovers -->
+            <div class="rounded-2xl bg-white border border-slate-200 shadow-sm p-4 space-y-2.5">
+              <h3 class="text-sm font-extrabold text-[#0F2540]">竣工予定スケジュール（近い順）</h3>
+              <div class="divide-y divide-slate-100">
+                ${upcoming.map((p) => `
+                  <button data-open-detail="${p.id}" class="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 rounded-lg px-1 transition">
+                    <div class="min-w-0">
+                      <div class="text-xs font-bold text-slate-900 truncate">${esc(p.name)}</div>
+                      <div class="num text-[11px] text-slate-500">竣工予定：${fmtDateShort(p.endDate)}（担当：${esc(p.manager || "-")}）</div>
+                    </div>
+                    <div class="shrink-0">${remainBadge(p)}</div>
+                  </button>
+                `).join("") || `<div class="text-xs text-slate-400 py-4 text-center">進行中の案件はありません</div>`}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderDocsTrackerView() {
+        const rows = [];
+        for (const p of activeProjects()) {
+          if (p.status === "lost") continue;
+          for (const d of (p.documents || [])) {
+            if (ui.docFilter === "incomplete" && (d.status === "ready" || d.status === "submitted")) continue;
+            rows.push({ project: p, doc: d });
+          }
+        }
+
+        return `
+          <div class="mx-auto max-w-5xl w-full px-3 sm:px-5 pt-3 pb-28 md:pb-12 space-y-3.5 animate-in">
+            <div class="rounded-2xl bg-white border border-slate-200 shadow-sm p-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="text-sm font-extrabold text-[#0F2540]">全現場 書類回収・提出チェック</h2>
+                <p class="text-[11px] text-slate-500">契約書・確認申請・図面などの漏れを横断チェック（ステータスをタップで更新）</p>
+              </div>
+              <div class="flex rounded-xl bg-slate-100 p-1">
+                <button data-doc-filter="incomplete" class="rounded-lg px-3 py-1.5 text-xs font-bold ${ui.docFilter === "incomplete" ? "bg-[#0F2540] text-white" : "text-slate-600"}">未済のみ</button>
+                <button data-doc-filter="all" class="rounded-lg px-3 py-1.5 text-xs font-bold ${ui.docFilter === "all" ? "bg-[#0F2540] text-white" : "text-slate-600"}">すべて</button>
+              </div>
+            </div>
+
+            ${rows.length === 0 ? `
+              <div class="rounded-2xl bg-white border border-slate-200 p-10 text-center space-y-1">
+                <div class="text-sm font-bold text-emerald-700">未済の書類はありません！</div>
+                <div class="text-xs text-slate-500">全現場の必須書類は確認・入手済みです。</div>
+              </div>
+            ` : `
+              <div class="space-y-2">
+                ${rows.map(({ project: p, doc: d }) => {
+                  const ds = getDocStatusMeta(d.status);
+                  return `
+                    <div class="rounded-2xl bg-white border border-slate-200 p-3.5 flex items-center justify-between gap-3 shadow-sm">
+                      <button data-open-detail-docs="${p.id}" class="min-w-0 text-left flex-1">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="num text-[10px] font-extrabold text-[#0F2540] bg-slate-100 px-1.5 py-0.5 rounded">${esc(p.code)}</span>
+                          <span class="text-[11px] font-semibold text-slate-500 truncate">${esc(p.name)}</span>
+                        </div>
+                        <div class="text-xs sm:text-sm font-bold text-slate-900 mt-1">
+                          <span class="text-[11px] font-semibold text-slate-500 mr-1">[${esc(d.category)}]</span>${esc(d.title)}
+                        </div>
+                        ${d.note ? `<div class="text-[11px] text-slate-500 mt-0.5">${esc(d.note)}</div>` : ""}
+                      </button>
+                      <button data-cycle-doc="${d.id}" data-pid="${p.id}" class="shrink-0 rounded-full border px-3 py-1.5 text-xs font-extrabold active:scale-95 transition ${ds.cls}">
+                        ${ds.label}
+                      </button>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            `}
+          </div>
+        `;
+      }
+
+      function renderSettingsView() {
+        const trash = trashedProjects();
+        return `
+          <div class="mx-auto max-w-3xl w-full px-3 sm:px-5 pt-3 pb-28 md:pb-12 space-y-4 animate-in">
+            <!-- Data Export / Import -->
+            <div class="rounded-2xl bg-white border border-slate-200 shadow-sm p-4 space-y-3">
+              <div>
+                <h2 class="text-sm font-extrabold text-[#0F2540]">データの出力・バックアップ</h2>
+                <p class="text-xs text-slate-500 mt-0.5">入力した案件データはこの端末に自動保存されています。Excel出力や他端末・将来の別アプリ連携用に書き出せます。</p>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button data-export-csv="1" class="rounded-xl bg-[#0F2540] text-white py-2.5 px-3 text-xs font-bold hover:bg-[#1B3B6F]">📊 Excel用 CSV出力</button>
+                <button data-export-json="1" class="rounded-xl border border-slate-300 bg-white text-slate-800 py-2.5 px-3 text-xs font-bold hover:bg-slate-50">💾 JSONバックアップ保存</button>
+                <label class="cursor-pointer text-center rounded-xl border border-slate-300 bg-white text-slate-800 py-2.5 px-3 text-xs font-bold hover:bg-slate-50">
+                  📂 JSON読み込み
+                  <input id="import-json-input" type="file" accept=".json,application/json" class="hidden" />
+                </label>
+              </div>
+            </div>
+
+            <!-- Production Start / Sample Reset -->
+            <div class="rounded-2xl bg-white border border-slate-200 shadow-sm p-4 space-y-3">
+              <div>
+                <h2 class="text-sm font-extrabold text-[#0F2540]">本番利用の開始・サンプル管理</h2>
+                <p class="text-xs text-slate-500 mt-0.5">ご自身の案件だけを入力して使い始めたい場合は「全データクリア」を押してください。</p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button data-clear-all="1" class="rounded-xl border border-rose-300 bg-rose-50 text-rose-700 px-3.5 py-2 text-xs font-bold hover:bg-rose-100">🗑 サンプルを消して空から始める</button>
+                <button data-restore-sample="1" class="rounded-xl border border-slate-300 bg-white text-slate-700 px-3.5 py-2 text-xs font-bold hover:bg-slate-50">↺ サンプル3件を入れ直す</button>
+              </div>
+            </div>
+
+            <!-- Trash -->
+            <div class="rounded-2xl bg-white border border-slate-200 shadow-sm p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <h2 class="text-sm font-extrabold text-[#0F2540]">ゴミ箱（誤削除の復元）</h2>
+                <span class="text-xs font-bold text-slate-500">${trash.length}件</span>
+              </div>
+              ${trash.length === 0 ? `<div class="text-xs text-slate-400">ゴミ箱は空です。</div>` : `
+                <div class="divide-y divide-slate-100">
+                  ${trash.map((p) => `
+                    <div class="py-2.5 flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="num text-[11px] font-bold text-slate-500">${esc(p.code)}</div>
+                        <div class="text-xs font-bold text-slate-800 truncate">${esc(p.name)}</div>
+                      </div>
+                      <div class="flex items-center gap-1.5 shrink-0">
+                        <button data-restore-project="${p.id}" class="rounded-lg bg-emerald-600 text-white px-2.5 py-1 text-xs font-bold">復元</button>
+                        <button data-purge-project="${p.id}" class="rounded-lg bg-rose-50 text-rose-700 px-2.5 py-1 text-xs font-bold">完全削除</button>
+                      </div>
+                    </div>
+                  `).join("")}
+                </div>
+              `}
+            </div>
+
+            <!-- iPhone Guide -->
+            <div class="rounded-2xl bg-[#0F2540] text-white p-4 space-y-2">
+              <div class="text-xs font-extrabold text-[#E6C57A]">iPhone ホーム画面に「案件管理」専用アプリとして追加</div>
+              <ol class="text-xs text-slate-200 space-y-1 list-decimal list-inside leading-relaxed">
+                <li>iPhone の <strong>Safari</strong> でこのページを開く</li>
+                <li>画面下中央の <strong>共有ボタン（□↑）</strong> をタップ</li>
+                <li><strong>「ホーム画面に追加」→「追加」</strong> で完了</li>
+              </ol>
+            </div>
+          </div>
+        `;
+      }
+
+      function render() {
+        const app = document.getElementById("app");
+        const selected = ui.selectedId ? state.projects.find((p) => p.id === ui.selectedId && !p.deleted) : null;
+        if (ui.selectedId && !selected) ui.selectedId = null;
+
+        let body = "";
+        if (selected) {
+          body = renderDetailView(selected);
+        } else if (ui.tab === "list") {
+          body = renderListView();
+        } else if (ui.tab === "calendar") {
+          body = renderCalendarView();
+        } else if (ui.tab === "docs") {
+          body = renderDocsTrackerView();
+        } else {
+          body = renderSettingsView();
+        }
+
+        app.innerHTML = `
+          ${renderHeader()}
+          ${selected ? "" : renderInstallBanner()}
+          <main class="flex-1">${body}</main>
+          ${renderBottomNav()}
+        `;
+
+        bindEvents();
+      }
+
+      function openModal(html) {
+        const root = document.getElementById("modal-root");
+        root.innerHTML = `
+          <div id="modal-backdrop" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div class="animate-in bg-white w-full sm:max-w-xl max-h-[92vh] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+              ${html}
+            </div>
+          </div>
+        `;
+        document.getElementById("modal-backdrop").addEventListener("click", (e) => {
+          if (e.target.id === "modal-backdrop") closeModal();
+        });
+        root.querySelectorAll("[data-close-modal]").forEach((btn) => btn.addEventListener("click", closeModal));
+      }
+
+      function closeModal() {
+        document.getElementById("modal-root").innerHTML = "";
+      }
+
+      function openProjectFormModal(existing = null) {
+        const isEdit = !!existing;
+        const p = existing || {
+          code: nextProjectCode(),
+          name: "",
+          workType: "S造店舗新築",
+          status: "estimating",
+          address: "",
+          scale: "",
+          manager: "",
+          startDate: todayStr(),
+          endDate: "",
+          progress: 0,
+          contractAmount: "",
+          changeAmountNote: "",
+          client: { company: "", person: "", phone: "", email: "" },
+          designer: { company: "", person: "", phone: "", email: "" }
+        };
+
+        openModal(`
+          <div class="px-5 py-3.5 bg-[#0F2540] text-white flex items-center justify-between">
+            <div class="font-extrabold text-sm">${isEdit ? "案件情報を編集" : "新規案件を登録"}</div>
+            <button data-close-modal="1" class="rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold">閉じる</button>
+          </div>
+          <form id="project-form" class="p-4 sm:p-5 overflow-y-auto space-y-4">
+            <div class="grid grid-cols-2 gap-3">
+              <label class="block space-y-1">
+                <span class="text-xs font-bold text-slate-600">案件番号（自動採番）</span>
+                <input name="code" required value="${esc(p.code)}" class="num w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold focus:border-[#0F2540] focus:outline-none" />
+              </label>
+              <label class="block space-y-1">
+                <span class="text-xs font-bold text-slate-600">ステータス</span>
+                <select name="status" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold focus:border-[#0F2540] focus:outline-none">
+                  ${STATUS_LIST.map((s) => `<option value="${s.id}" ${p.status === s.id ? "selected" : ""}>${s.label}</option>`).join("")}
+                </select>
+              </label>
+            </div>
+
+            <label class="block space-y-1">
+              <span class="text-xs font-bold text-slate-600">工事名称 <span class="text-rose-600">*</span></span>
+              <input name="name" required value="${esc(p.name)}" placeholder="例：〇〇店 新築工事 / 〇〇ビル改修工事" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#0F2540] focus:outline-none" />
+            </label>
+
+            <div class="grid grid-cols-2 gap-3">
+              <label class="block space-y-1">
+                <span class="text-xs font-bold text-slate-600">工事種別</span>
+                <select name="workType" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#0F2540] focus:outline-none">
+                  ${WORK_TYPES.map((t) => `<option value="${esc(t)}" ${p.workType === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+                </select>
+              </label>
+              <label class="block space-y-1">
+                <span class="text-xs font-bold text-slate-600">担当監督</span>
+                <input name="manager" value="${esc(p.manager)}" placeholder="例：高橋 翔太" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#0F2540] focus:outline-none" />
+              </label>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label class="block space-y-1">
+                <span class="text-xs font-bold text-slate-600">工事住所</span>
+                <input name="address" value="${esc(p.address)}" placeholder="都道府県・市区町村・番地" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#0F2540] focus:outline-none" />
+              </label>
+              <label class="block space-y-1">
+                <span class="text-xs font-bold text-slate-600">構造・規模（任意）</span>
+                <input name="scale" value="${esc(p.scale || "")}" placeholder="例：S造 1階 250㎡" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#0F2540] focus:outline-none" />
+              </label>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <label class="block space-y-1">
+                <span class="text-xs font-bold text-slate-600">着工日</span>
+                <input name="startDate" type="date" value="${esc(p.startDate || "")}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#0F2540] focus:outline-none" />
+              </label>
+              <label class="block space-y-1">
+                <span class="text-xs font-bold text-slate-600">竣工予定日</span>
+                <input name="endDate" type="date" value="${esc(p.endDate || "")}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#0F2540] focus:outline-none" />
+              </label>
+            </div>
+
+            <div class="rounded-xl bg-slate-50 p-3 space-y-2">
+              <label class="block space-y-1">
+                <span class="text-xs font-bold text-slate-700">契約金額（税抜・円）</span>
+                <input id="amount-input" name="contractAmount" type="number" inputmode="numeric" min="0" step="1000" value="${esc(p.contractAmount)}" placeholder="例：35000000" class="num w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold focus:border-[#0F2540] focus:outline-none" />
+              </label>
+              <div id="tax-preview" class="text-[11px] font-bold text-[#1B3B6F]">税込換算（10%）：${fmtYen(p.contractAmount || 0, true)}</div>
+              <label class="block space-y-1">
+                <span class="text-[11px] font-semibold text-slate-600">追加・変更金額メモ（任意）</span>
+                <input name="changeAmountNote" value="${esc(p.changeAmountNote || "")}" placeholder="例：サイン追加見積中など" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm focus:border-[#0F2540] focus:outline-none" />
+              </label>
+            </div>
+
+            <!-- Client -->
+            <div class="rounded-xl border border-slate-200 p-3 space-y-2.5">
+              <div class="text-xs font-extrabold text-[#0F2540]">発注者（施主）情報</div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input name="clientCompany" value="${esc(p.client?.company || "")}" placeholder="発注者 会社名・氏名" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <input name="clientPerson" value="${esc(p.client?.person || "")}" placeholder="ご担当者名" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <input name="clientPhone" type="tel" value="${esc(p.client?.phone || "")}" placeholder="電話番号" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <input name="clientEmail" type="email" value="${esc(p.client?.email || "")}" placeholder="メールアドレス" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+            </div>
+
+            <!-- Designer -->
+            <div class="rounded-xl border border-slate-200 p-3 space-y-2.5">
+              <div class="text-xs font-extrabold text-[#0F2540]">設計者情報（任意）</div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input name="designerCompany" value="${esc(p.designer?.company || "")}" placeholder="設計事務所名" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <input name="designerPerson" value="${esc(p.designer?.person || "")}" placeholder="設計担当者名" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <input name="designerPhone" type="tel" value="${esc(p.designer?.phone || "")}" placeholder="電話番号" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <input name="designerEmail" type="email" value="${esc(p.designer?.email || "")}" placeholder="メールアドレス" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+            </div>
+
+            ${!isEdit ? `
+              <label class="flex items-center gap-2 rounded-xl bg-sky-50 border border-sky-200 px-3 py-2.5 text-xs font-bold text-sky-900">
+                <input type="checkbox" name="autoDocs" checked class="w-4 h-4 accent-[#0F2540]" />
+                <span>工事種別に合わせた標準書類チェックリストを自動セットする</span>
+              </label>
+            ` : ""}
+
+            <div class="pt-2 pb-4 sm:pb-1 flex gap-2">
+              <button type="button" data-close-modal="1" class="flex-1 rounded-xl border border-slate-300 py-3 text-xs font-bold text-slate-700">キャンセル</button>
+              <button type="submit" class="flex-[2] rounded-xl bg-[#0F2540] text-white py-3 text-xs font-extrabold shadow-sm hover:bg-[#1B3B6F]">${isEdit ? "変更を保存する" : "案件を登録する"}</button>
+            </div>
+          </form>
+        `);
+
+        const amtInput = document.getElementById("amount-input");
+        const taxPrev = document.getElementById("tax-preview");
+        amtInput.addEventListener("input", () => {
+          taxPrev.textContent = `税込換算（10%）：${fmtYen(Number(amtInput.value) || 0, true)}`;
+        });
+
+        document.getElementById("project-form").addEventListener("submit", (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const workType = String(fd.get("workType") || "その他");
+          const payload = {
+            code: String(fd.get("code") || "").trim() || nextProjectCode(),
+            name: String(fd.get("name") || "").trim(),
+            workType,
+            status: String(fd.get("status") || "estimating"),
+            address: String(fd.get("address") || "").trim(),
+            scale: String(fd.get("scale") || "").trim(),
+            manager: String(fd.get("manager") || "").trim(),
+            startDate: String(fd.get("startDate") || ""),
+            endDate: String(fd.get("endDate") || ""),
+            contractAmount: Math.max(0, Number(fd.get("contractAmount")) || 0),
+            changeAmountNote: String(fd.get("changeAmountNote") || "").trim(),
+            client: {
+              company: String(fd.get("clientCompany") || "").trim(),
+              person: String(fd.get("clientPerson") || "").trim(),
+              phone: String(fd.get("clientPhone") || "").trim(),
+              email: String(fd.get("clientEmail") || "").trim()
+            },
+            designer: {
+              company: String(fd.get("designerCompany") || "").trim(),
+              person: String(fd.get("designerPerson") || "").trim(),
+              phone: String(fd.get("designerPhone") || "").trim(),
+              email: String(fd.get("designerEmail") || "").trim()
+            },
+            updatedAt: new Date().toISOString()
+          };
+
+          if (isEdit) {
+            Object.assign(existing, payload);
+            saveState();
+            closeModal();
+            toast(`案件 ${existing.code} を更新しました`);
+            render();
+          } else {
+            const useAutoDocs = fd.get("autoDocs") === "on";
+            const tmpl = DEFAULT_DOC_TEMPLATES[workType] || DEFAULT_DOC_TEMPLATES["店舗改修"];
+            const newProj = {
+              id: uid("prj"),
+              ...payload,
+              progress: 0,
+              contacts: [],
+              siteRules: { keyBox: "", parkingAccess: "", neighborNotes: "" },
+              documents: useAutoDocs
+                ? tmpl.map((d) => ({ id: uid("doc"), ...d, url: "", note: "", updatedAt: todayStr() }))
+                : [],
+              memos: [],
+              deleted: false
+            };
+            state.projects.unshift(newProj);
+            saveState();
+            closeModal();
+            ui.selectedId = newProj.id;
+            ui.detailTab = "overview";
+            toast(`案件 ${newProj.code} を登録しました`);
+            render();
+          }
+        });
+      }
+
+      function openAddContactModal(pid) {
+        openModal(`
+          <div class="px-5 py-3.5 bg-[#0F2540] text-white flex items-center justify-between">
+            <div class="font-extrabold text-sm">関係者を追加</div>
+            <button data-close-modal="1" class="rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold">閉じる</button>
+          </div>
+          <form id="contact-form" class="p-4 space-y-3">
+            <label class="block space-y-1">
+              <span class="text-xs font-bold text-slate-600">役割・区分 <span class="text-rose-600">*</span></span>
+              <input name="role" required placeholder="例：ビル管理会社 / 防災センター / 近隣窓口" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            </label>
+            <label class="block space-y-1">
+              <span class="text-xs font-bold text-slate-600">会社名・名称 <span class="text-rose-600">*</span></span>
+              <input name="company" required placeholder="例：〇〇プロパティ管理" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            </label>
+            <label class="block space-y-1">
+              <span class="text-xs font-bold text-slate-600">担当者名</span>
+              <input name="person" placeholder="例：鈴木 係長" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            </label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input name="phone" type="tel" placeholder="電話番号" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              <input name="email" type="email" placeholder="メールアドレス" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+            <div class="pt-2 pb-4 sm:pb-1 flex gap-2">
+              <button type="button" data-close-modal="1" class="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold">キャンセル</button>
+              <button type="submit" class="flex-[2] rounded-xl bg-[#0F2540] text-white py-2.5 text-xs font-extrabold">追加する</button>
+            </div>
+          </form>
+        `);
+
+        document.getElementById("contact-form").addEventListener("submit", (e) => {
+          e.preventDefault();
+          const p = state.projects.find((x) => x.id === pid);
+          if (!p) return;
+          const fd = new FormData(e.target);
+          p.contacts = p.contacts || [];
+          p.contacts.push({
+            id: uid("cnt"),
+            role: String(fd.get("role") || "").trim(),
+            company: String(fd.get("company") || "").trim(),
+            person: String(fd.get("person") || "").trim(),
+            phone: String(fd.get("phone") || "").trim(),
+            email: String(fd.get("email") || "").trim()
+          });
+          p.updatedAt = new Date().toISOString();
+          saveState();
+          closeModal();
+          toast("関係者を追加しました");
+          render();
+        });
+      }
+
+      function compressImageFile(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = reject;
+          reader.onload = () => {
+            if (!file.type.startsWith("image/")) {
+              resolve({ dataUrl: reader.result, name: file.name });
+              return;
+            }
+            const img = new Image();
+            img.onerror = () => resolve({ dataUrl: reader.result, name: file.name });
+            img.onload = () => {
+              const maxSide = 1000;
+              let w = img.width;
+              let h = img.height;
+              if (w > maxSide || h > maxSide) {
+                if (w >= h) { h = Math.round((h * maxSide) / w); w = maxSide; }
+                else { w = Math.round((w * maxSide) / h); h = maxSide; }
+              }
+              const canvas = document.createElement("canvas");
+              canvas.width = w;
+              canvas.height = h;
+              canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+              resolve({ dataUrl: canvas.toDataURL("image/jpeg", 0.78), name: file.name });
+            };
+            img.src = reader.result;
+          };
+          reader.readAsDataURL(file);
+        });
+      }
+
+      function openAddDocModal(pid) {
+        openModal(`
+          <div class="px-5 py-3.5 bg-[#0F2540] text-white flex items-center justify-between">
+            <div class="font-extrabold text-sm">関連書類を追加</div>
+            <button data-close-modal="1" class="rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold">閉じる</button>
+          </div>
+          <form id="doc-form" class="p-4 space-y-3 overflow-y-auto">
+            <div class="grid grid-cols-2 gap-2.5">
+              <label class="block space-y-1">
+                <span class="text-xs font-bold text-slate-600">種別</span>
+                <select name="category" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                  ${DOC_CATEGORIES.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}
+                </select>
+              </label>
+              <label class="block space-y-1">
+                <span class="text-xs font-bold text-slate-600">ステータス</span>
+                <select name="status" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                  ${DOC_STATUSES.map((s) => `<option value="${s.id}">${s.label}</option>`).join("")}
+                </select>
+              </label>
+            </div>
+            <label class="block space-y-1">
+              <span class="text-xs font-bold text-slate-600">書類名 <span class="text-rose-600">*</span></span>
+              <input name="title" required placeholder="例：実施設計図 Rev.3 / 道路使用許可書" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            </label>
+            <label class="block space-y-1">
+              <span class="text-xs font-bold text-slate-600">外部URLリンク（Googleドライブ等・任意）</span>
+              <input name="url" type="url" placeholder="https://drive.google.com/..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            </label>
+            <label class="block space-y-1">
+              <span class="text-xs font-bold text-slate-600">画像・書類写真添付（任意・自動圧縮）</span>
+              <input id="doc-file-input" type="file" accept="image/*,.pdf" class="w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:font-bold file:text-[#0F2540]" />
+            </label>
+            <label class="block space-y-1">
+              <span class="text-xs font-bold text-slate-600">メモ（提出期限・番号など）</span>
+              <input name="note" placeholder="例：1/15までに施主確認印をもらう" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            </label>
+            <div class="pt-2 pb-4 sm:pb-1 flex gap-2">
+              <button type="button" data-close-modal="1" class="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold">キャンセル</button>
+              <button type="submit" class="flex-[2] rounded-xl bg-[#0F2540] text-white py-2.5 text-xs font-extrabold">登録する</button>
+            </div>
+          </form>
+        `);
+
+        document.getElementById("doc-form").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const p = state.projects.find((x) => x.id === pid);
+          if (!p) return;
+          const fd = new FormData(e.target);
+          const fileInput = document.getElementById("doc-file-input");
+          let attachment = "";
+          let attachmentName = "";
+          if (fileInput && fileInput.files && fileInput.files[0]) {
+            const f = fileInput.files[0];
+            if (!f.type.startsWith("image/") && f.size > 1200000) {
+              toast("1.2MB以上のPDFはGoogleドライブ等のURLリンク登録をご利用ください", "err");
+              return;
+            }
+            const res = await compressImageFile(f);
+            attachment = res.dataUrl;
+            attachmentName = res.name;
+          }
+          p.documents = p.documents || [];
+          p.documents.unshift({
+            id: uid("doc"),
+            category: String(fd.get("category") || "その他"),
+            title: String(fd.get("title") || "").trim(),
+            status: String(fd.get("status") || "missing"),
+            url: String(fd.get("url") || "").trim(),
+            note: String(fd.get("note") || "").trim(),
+            attachment,
+            attachmentName,
+            updatedAt: todayStr()
+          });
+          p.updatedAt = new Date().toISOString();
+          saveState();
+          closeModal();
+          toast("関連書類を登録しました");
+          render();
+        });
+      }
+
+      function exportCsv() {
+        const headers = [
+          "案件番号", "工事名称", "工事種別", "ステータス", "工事住所", "構造規模",
+          "着工日", "竣工予定日", "進捗(%)", "契約金額(税抜)", "契約金額(税込10%)",
+          "担当監督", "発注者", "発注者担当", "発注者TEL", "設計者", "追加変更メモ"
+        ];
+        const rows = activeProjects().map((p) => [
+          p.code, p.name, p.workType, getStatusMeta(p.status).label, p.address, p.scale || "",
+          p.startDate, p.endDate, p.progress || 0, Number(p.contractAmount) || 0, Math.round((Number(p.contractAmount) || 0) * 1.1),
+          p.manager, p.client?.company || "", p.client?.person || "", p.client?.phone || "",
+          p.designer?.company || "", p.changeAmountNote || ""
+        ]);
+        const csvLine = (arr) => arr.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",");
+        const bom = "\uFEFF";
+        const csv = bom + [headers, ...rows].map(csvLine).join("\r\n");
+        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `CAMEL_WORKS_案件一覧_${todayStr()}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+        toast("Excel用CSVを出力しました");
+      }
+
+      function exportJson() {
+        const payload = {
+          schema: "camel-works-projects-v1",
+          exportedAt: new Date().toISOString(),
+          includeTax: state.includeTax,
+          projects: state.projects
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `CAMEL_WORKS_案件バックアップ_${todayStr()}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        toast("JSONバックアップを保存しました");
+      }
+
+      function bindEvents() {
+        document.querySelectorAll("[data-stop-prop]").forEach((el) => {
+          el.addEventListener("click", (e) => e.stopPropagation());
+        });
+
+        document.querySelectorAll("[data-dismiss-banner]").forEach((el) => {
+          el.addEventListener("click", () => {
+            ui.bannerDismissed = true;
+            localStorage.setItem(BANNER_DISMISS_KEY, "1");
+            render();
+          });
+        });
+
+        document.querySelectorAll("[data-toggle-tax]").forEach((el) => {
+          el.addEventListener("click", () => {
+            state.includeTax = !state.includeTax;
+            saveState();
+            render();
+          });
+        });
+
+        document.querySelectorAll("[data-tab]").forEach((el) => {
+          el.addEventListener("click", () => {
+            ui.tab = el.dataset.tab;
+            ui.selectedId = null;
+            render();
+            window.scrollTo(0, 0);
+          });
+        });
+
+        document.querySelectorAll("[data-back-list]").forEach((el) => {
+          el.addEventListener("click", () => {
+            ui.selectedId = null;
+            render();
+            window.scrollTo(0, 0);
+          });
+        });
+
+        document.querySelectorAll("[data-open-new]").forEach((el) => {
+          el.addEventListener("click", () => openProjectFormModal(null));
+        });
+
+        document.querySelectorAll("[data-edit-project]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const p = state.projects.find((x) => x.id === el.dataset.editProject);
+            if (p) openProjectFormModal(p);
+          });
+        });
+
+        document.querySelectorAll("[data-open-detail]").forEach((el) => {
+          el.addEventListener("click", () => {
+            ui.selectedId = el.dataset.openDetail;
+            ui.detailTab = "overview";
+            render();
+            window.scrollTo(0, 0);
+          });
+        });
+
+        document.querySelectorAll("[data-open-detail-docs]").forEach((el) => {
+          el.addEventListener("click", () => {
+            ui.selectedId = el.dataset.openDetailDocs;
+            ui.detailTab = "docs";
+            render();
+            window.scrollTo(0, 0);
+          });
+        });
+
+        document.querySelectorAll("[data-detail-tab]").forEach((el) => {
+          el.addEventListener("click", () => {
+            ui.detailTab = el.dataset.detailTab;
+            render();
+          });
+        });
+
+        const searchEl = document.getElementById("search-input");
+        if (searchEl) {
+          searchEl.addEventListener("input", (e) => {
+            ui.search = e.target.value;
+            const pos = e.target.selectionStart;
+            render();
+            const again = document.getElementById("search-input");
+            if (again) { again.focus(); again.setSelectionRange(pos, pos); }
+          });
+        }
+
+        const typeEl = document.getElementById("type-filter");
+        if (typeEl) {
+          typeEl.addEventListener("change", (e) => {
+            ui.typeFilter = e.target.value;
+            render();
+          });
+        }
+
+        const sortEl = document.getElementById("sort-select");
+        if (sortEl) {
+          sortEl.addEventListener("change", (e) => {
+            ui.sortBy = e.target.value;
+            render();
+          });
+        }
+
+        document.querySelectorAll("[data-status-chip]").forEach((el) => {
+          el.addEventListener("click", () => {
+            ui.statusFilter = el.dataset.statusChip;
+            render();
+          });
+        });
+
+        document.querySelectorAll("[data-sort-soon]").forEach((el) => {
+          el.addEventListener("click", () => {
+            ui.statusFilter = "all";
+            ui.sortBy = "end_asc";
+            render();
+          });
+        });
+
+        document.querySelectorAll("[data-view-mode]").forEach((el) => {
+          el.addEventListener("click", () => {
+            ui.viewMode = el.dataset.viewMode;
+            render();
+          });
+        });
+
+        document.querySelectorAll("[data-reset-filters]").forEach((el) => {
+          el.addEventListener("click", () => {
+            ui.search = "";
+            ui.statusFilter = "all";
+            ui.typeFilter = "all";
+            render();
+          });
+        });
+
+        // Status 1-tap change in detail
+        document.querySelectorAll("[data-set-status]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const p = state.projects.find((x) => x.id === el.dataset.pid);
+            if (!p) return;
+            p.status = el.dataset.setStatus;
+            if (p.status === "completed") p.progress = 100;
+            p.updatedAt = new Date().toISOString();
+            saveState();
+            toast(`ステータスを「${getStatusMeta(p.status).label}」に変更しました`);
+            render();
+          });
+        });
+
+        // Progress slider
+        const slider = document.getElementById("progress-slider");
+        if (slider) {
+          slider.addEventListener("input", (e) => {
+            const lbl = document.getElementById("progress-label");
+            if (lbl) lbl.textContent = `${e.target.value}%`;
+          });
+          slider.addEventListener("change", (e) => {
+            const p = state.projects.find((x) => x.id === slider.dataset.pid);
+            if (!p) return;
+            p.progress = Number(e.target.value) || 0;
+            p.updatedAt = new Date().toISOString();
+            saveState();
+            toast(`進捗率を ${p.progress}% に更新しました`);
+          });
+        }
+
+        // Duplicate project
+        document.querySelectorAll("[data-dup-project]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const orig = state.projects.find((x) => x.id === el.dataset.dupProject);
+            if (!orig) return;
+            const copy = JSON.parse(JSON.stringify(orig));
+            copy.id = uid("prj");
+            copy.code = nextProjectCode();
+            copy.name = `${orig.name}（コピー）`;
+            copy.status = "estimating";
+            copy.progress = 0;
+            copy.updatedAt = new Date().toISOString();
+            state.projects.unshift(copy);
+            saveState();
+            ui.selectedId = copy.id;
+            toast(`案件 ${copy.code} として複製しました`);
+            render();
+          });
+        });
+
+        // Soft delete project
+        document.querySelectorAll("[data-del-project]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const p = state.projects.find((x) => x.id === el.dataset.delProject);
+            if (!p) return;
+            if (!confirm(`案件「${p.name}」をゴミ箱へ移動しますか？（設定画面から復元できます）`)) return;
+            p.deleted = true;
+            p.updatedAt = new Date().toISOString();
+            saveState();
+            ui.selectedId = null;
+            toast("ゴミ箱へ移動しました");
+            render();
+          });
+        });
+
+        // Copy text
+        document.querySelectorAll("[data-copy-text]").forEach((el) => {
+          el.addEventListener("click", async () => {
+            try {
+              await navigator.clipboard.writeText(el.dataset.copyText);
+              toast("住所をコピーしました");
+            } catch {
+              toast("コピーできませんでした", "err");
+            }
+          });
+        });
+
+        // Contacts
+        document.querySelectorAll("[data-open-add-contact]").forEach((el) => {
+          el.addEventListener("click", () => openAddContactModal(el.dataset.openAddContact));
+        });
+        document.querySelectorAll("[data-del-contact]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const p = state.projects.find((x) => x.id === el.dataset.pid);
+            if (!p) return;
+            p.contacts = (p.contacts || []).filter((c) => c.id !== el.dataset.delContact);
+            p.updatedAt = new Date().toISOString();
+            saveState();
+            toast("関係者を削除しました");
+            render();
+          });
+        });
+
+        // Docs
+        document.querySelectorAll("[data-open-add-doc]").forEach((el) => {
+          el.addEventListener("click", () => openAddDocModal(el.dataset.openAddDoc));
+        });
+        document.querySelectorAll("[data-cycle-doc]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const p = state.projects.find((x) => x.id === el.dataset.pid);
+            const d = p?.documents?.find((x) => x.id === el.dataset.cycleDoc);
+            if (!d) return;
+            const idx = DOC_STATUSES.findIndex((s) => s.id === d.status);
+            const next = DOC_STATUSES[(idx + 1) % DOC_STATUSES.length];
+            d.status = next.id;
+            d.updatedAt = todayStr();
+            p.updatedAt = new Date().toISOString();
+            saveState();
+            toast(`「${d.title}」を ${next.label} に変更`);
+            render();
+          });
+        });
+        document.querySelectorAll("[data-del-doc]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const p = state.projects.find((x) => x.id === el.dataset.pid);
+            if (!p) return;
+            if (!confirm("この書類項目を削除しますか？")) return;
+            p.documents = (p.documents || []).filter((d) => d.id !== el.dataset.delDoc);
+            p.updatedAt = new Date().toISOString();
+            saveState();
+            toast("書類を削除しました");
+            render();
+          });
+        });
+        document.querySelectorAll("[data-preview-doc]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const p = state.projects.find((x) => x.id === el.dataset.pid);
+            const d = p?.documents?.find((x) => x.id === el.dataset.previewDoc);
+            if (!d || !d.attachment) return;
+            const isImg = d.attachment.startsWith("data:image/");
+            openModal(`
+              <div class="px-5 py-3.5 bg-[#0F2540] text-white flex items-center justify-between">
+                <div class="font-bold text-xs truncate pr-2">${esc(d.title)}</div>
+                <button data-close-modal="1" class="rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold">閉じる</button>
+              </div>
+              <div class="p-4 overflow-auto text-center space-y-3">
+                ${isImg
+                  ? `<img src="${d.attachment}" alt="${esc(d.title)}" class="max-h-[65vh] mx-auto rounded-lg border border-slate-200" />`
+                  : `<div class="py-8 text-xs text-slate-600">添付ファイル：${esc(d.attachmentName || "ファイル")}</div>`
+                }
+                <a href="${d.attachment}" download="${esc(d.attachmentName || "document")}" class="inline-block rounded-xl bg-[#0F2540] text-white px-4 py-2 text-xs font-bold">ファイルをダウンロード</a>
+              </div>
+            `);
+          });
+        });
+
+        document.querySelectorAll("[data-doc-filter]").forEach((el) => {
+          el.addEventListener("click", () => {
+            ui.docFilter = el.dataset.docFilter;
+            render();
+          });
+        });
+
+        // Site rules & Memos
+        const rulesForm = document.getElementById("site-rules-form");
+        if (rulesForm) {
+          rulesForm.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const p = state.projects.find((x) => x.id === rulesForm.dataset.pid);
+            if (!p) return;
+            const fd = new FormData(rulesForm);
+            p.siteRules = {
+              keyBox: String(fd.get("keyBox") || "").trim(),
+              parkingAccess: String(fd.get("parkingAccess") || "").trim(),
+              neighborNotes: String(fd.get("neighborNotes") || "").trim()
+            };
+            p.updatedAt = new Date().toISOString();
+            saveState();
+            toast("現場基本ルールを保存しました");
+          });
+        }
+
+        const memoForm = document.getElementById("quick-memo-form");
+        if (memoForm) {
+          memoForm.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const p = state.projects.find((x) => x.id === memoForm.dataset.pid);
+            if (!p) return;
+            const fd = new FormData(memoForm);
+            const text = String(fd.get("text") || "").trim();
+            if (!text) return;
+            const now = new Date();
+            const stamp = `${todayStr()} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+            p.memos = p.memos || [];
+            p.memos.unshift({ id: uid("mm"), date: stamp, text });
+            p.updatedAt = new Date().toISOString();
+            saveState();
+            toast("メモを追加しました");
+            render();
+          });
+        }
+
+        document.querySelectorAll("[data-del-memo]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const p = state.projects.find((x) => x.id === el.dataset.pid);
+            if (!p) return;
+            p.memos = (p.memos || []).filter((m) => m.id !== el.dataset.delMemo);
+            p.updatedAt = new Date().toISOString();
+            saveState();
+            render();
+          });
+        });
+
+        // Settings actions
+        document.querySelectorAll("[data-export-csv]").forEach((el) => el.addEventListener("click", exportCsv));
+        document.querySelectorAll("[data-export-json]").forEach((el) => el.addEventListener("click", exportJson));
+
+        const importInput = document.getElementById("import-json-input");
+        if (importInput) {
+          importInput.addEventListener("change", (e) => {
+            const f = e.target.files?.[0];
+            if (!f) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+              try {
+                const parsed = JSON.parse(reader.result);
+                if (!parsed || !Array.isArray(parsed.projects)) throw new Error("invalid");
+                if (!confirm(`JSONから ${parsed.projects.length} 件の案件データを読み込みますか？（現在のデータは置き換わります）`)) return;
+                state.projects = parsed.projects;
+                if (typeof parsed.includeTax === "boolean") state.includeTax = parsed.includeTax;
+                saveState();
+                ui.tab = "list";
+                toast("バックアップデータを復元しました");
+                render();
+              } catch {
+                toast("JSONファイルの形式が正しくありません", "err");
+              }
+            };
+            reader.readAsText(f);
+          });
+        }
+
+        document.querySelectorAll("[data-clear-all]").forEach((el) => {
+          el.addEventListener("click", () => {
+            if (!confirm("サンプルを含む現在の案件データをすべて空にしますか？（バックアップが必要な場合は先にJSON保存してください）")) return;
+            state.projects = [];
+            saveState();
+            ui.tab = "list";
+            toast("空の状態にしました。新規案件から登録できます");
+            render();
+          });
+        });
+
+        document.querySelectorAll("[data-restore-sample]").forEach((el) => {
+          el.addEventListener("click", () => {
+            if (!confirm("サンプル案件3件を入れ直しますか？（現在のデータは置き換わります）")) return;
+            state.projects = createSampleProjects();
+            saveState();
+            ui.tab = "list";
+            toast("サンプル案件3件をセットしました");
+            render();
+          });
+        });
+
+        document.querySelectorAll("[data-restore-project]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const p = state.projects.find((x) => x.id === el.dataset.restoreProject);
+            if (!p) return;
+            p.deleted = false;
+            saveState();
+            toast(`案件 ${p.code} を復元しました`);
+            render();
+          });
+        });
+
+        document.querySelectorAll("[data-purge-project]").forEach((el) => {
+          el.addEventListener("click", () => {
+            if (!confirm("この案件を完全に削除しますか？（元に戻せません）")) return;
+            state.projects = state.projects.filter((x) => x.id !== el.dataset.purgeProject);
+            saveState();
+            toast("完全に削除しました");
+            render();
+          });
+        });
+      }
+
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", () => {
+          navigator.serviceWorker.register("./sw.js").catch(() => {});
+        });
+      }
+
+      render();
+    })();
+  </script>
+</body>
+</html>
