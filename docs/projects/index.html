@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-  <title>CAMEL WORKS 案件・写真管理</title>
+  <title>CAMEL WORKS 案件・工事写真</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     :root {
@@ -43,10 +43,12 @@
     }
     .animate-in { animation: fadeSlideUp 0.16s ease-out; }
     .ledger-row { break-inside: avoid; page-break-inside: avoid; }
+    .page-break { break-after: page; page-break-after: always; }
     @media print {
       .no-print { display: none !important; }
       body { background: #fff !important; }
       .print-full { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
+      .print-border-none { border: none !important; box-shadow: none !important; padding: 0 !important; }
     }
   </style>
 </head>
@@ -55,7 +57,7 @@
   <div id="modal-root" class="no-print"></div>
   <div id="toast-root" class="no-print fixed left-1/2 -translate-x-1/2 bottom-24 md:bottom-8 z-50 pointer-events-none"></div>
 
-  <!-- Hidden global camera / album inputs for instant iPhone trigger -->
+  <!-- Hidden global iPhone camera / album inputs -->
   <input id="global-camera-input" type="file" accept="image/*" capture="environment" class="hidden" />
   <input id="global-album-input" type="file" accept="image/*" multiple class="hidden" />
 
@@ -65,6 +67,7 @@
 
       const STORAGE_KEY = "camel_works_suite_projects_v1";
       const CAPTURE_PREFS_KEY = "camel_works_capture_prefs_v1";
+      const BB_TEMPLATES_KEY = "camel_works_bb_templates_v1";
       const PHOTO_SEEDED_KEY = "camel_works_photos_seeded_v1";
       const BANNER_DISMISS_KEY = "camel_projects_install_banner_v1";
 
@@ -78,9 +81,7 @@
         { id: "lost", label: "保留・失注", bg: "bg-rose-50", text: "text-rose-700", ring: "ring-rose-200", bar: "#E11D48" }
       ];
 
-      const WORK_TYPES = [
-        "S造店舗新築", "店舗改修", "内装改修", "RC・木造新築", "原状回復", "外装・防水改修", "その他"
-      ];
+      const WORK_TYPES = ["S造店舗新築", "店舗改修", "内装改修", "RC・木造新築", "原状回復", "外装・防水改修", "その他"];
 
       const PHOTO_TRADES = [
         "仮設・養生", "解体・撤去", "土工・基礎", "鉄骨工事", "屋根・外装",
@@ -95,17 +96,45 @@
         { id: "issue", label: "是正・指摘", badge: "bg-rose-50 text-rose-700 border-rose-200" }
       ];
 
-      const DOC_CATEGORIES = [
-        "契約書", "見積書", "設計図面", "確認申請・届出", "工程表", "施工図", "安全・近隣書類", "竣工書類", "その他"
+      const DEFAULT_BB_TEMPLATES = [
+        { id: "tpl_1", name: "着工前全景", trade: "仮設・養生", phase: "before", location: "現場全景", caption: "着工前 現況確認" },
+        { id: "tpl_2", name: "配筋検査", trade: "土工・基礎", phase: "during", location: "基礎・地中梁", caption: "配筋ピッチ・かぶり厚確認" },
+        { id: "tpl_3", name: "鉄骨建方・精度", trade: "鉄骨工事", phase: "during", location: "柱脚・本締め", caption: "建入精度・ボルト確認" },
+        { id: "tpl_4", name: "隠蔽配管・耐圧", trade: "給排水衛生", phase: "during", location: "天井内・PS", caption: "隠蔽前 配管耐圧試験" },
+        { id: "tpl_5", name: "LGS下地・断熱", trade: "内装仕上", phase: "during", location: "1F 壁・天井", caption: "LGS下地・断熱材施工" },
+        { id: "tpl_6", name: "是正・指摘箇所", trade: "その他", phase: "issue", location: "現場内", caption: "是正前 状況確認" },
+        { id: "tpl_7", name: "竣工全景", trade: "検査・竣工", phase: "after", location: "店舗全景", caption: "施工完了・引渡前確認" }
       ];
 
+      const DEFAULT_SHOT_LISTS = {
+        "S造店舗新築": [
+          { trade: "仮設・養生", phase: "before", location: "敷地全景", caption: "着工前 現況全景" },
+          { trade: "土工・基礎", phase: "during", location: "根切り底盤", caption: "地盤・砕石転圧状況" },
+          { trade: "土工・基礎", phase: "during", location: "基礎・地中梁", caption: "基礎配筋・アンカーボルト検査" },
+          { trade: "鉄骨工事", phase: "during", location: "X1-Y2 柱脚", caption: "鉄骨建方・建入精度確認" },
+          { trade: "屋根・外装", phase: "after", location: "屋根・外壁", caption: "折板葺き・防水納まり完了" },
+          { trade: "給排水衛生", phase: "during", location: "厨房・PS", caption: "隠蔽前 給排水配管・水圧試験" },
+          { trade: "電気設備", phase: "during", location: "天井内・分電盤", caption: "隠蔽配線・盤結線確認" },
+          { trade: "内装仕上", phase: "after", location: "客席・厨房", caption: "内装仕上完了確認" },
+          { trade: "検査・竣工", phase: "after", location: "内外装全景", caption: "竣工全景・引渡前確認" }
+        ],
+        "店舗改修": [
+          { trade: "仮設・養生", phase: "before", location: "店舗全景・共用部", caption: "着工前現況・搬入経路養生" },
+          { trade: "解体・撤去", phase: "during", location: "店舗全体", caption: "解体後スケルトン・既存下地確認" },
+          { trade: "給排水衛生", phase: "during", location: "PS・水回り", caption: "既存配管確認・更新配管試験" },
+          { trade: "電気設備", phase: "during", location: "天井内", caption: "隠蔽配線・照明下地確認" },
+          { trade: "内装仕上", phase: "after", location: "売場・カウンター", caption: "仕上完了確認" },
+          { trade: "検査・竣工", phase: "after", location: "店舗全景", caption: "竣工・引渡前確認" }
+        ]
+      };
+
+      const DOC_CATEGORIES = ["契約書", "見積書", "設計図面", "確認申請・届出", "工程表", "施工図", "安全・近隣書類", "竣工書類", "その他"];
       const DOC_STATUSES = [
         { id: "missing", label: "未入手", cls: "bg-rose-50 text-rose-700 border-rose-200" },
         { id: "review", label: "確認中", cls: "bg-amber-50 text-amber-800 border-amber-200" },
         { id: "ready", label: "入手済", cls: "bg-sky-50 text-sky-800 border-sky-200" },
         { id: "submitted", label: "提出済", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" }
       ];
-
       const DEFAULT_DOC_TEMPLATES = {
         "S造店舗新築": [
           { category: "契約書", title: "工事請負契約書・約款", status: "missing" },
@@ -123,80 +152,28 @@
           { category: "工程表", title: "改修工程表（夜間・搬入計画含む）", status: "missing" },
           { category: "安全・近隣書類", title: "館内ルール確認書・入館申請", status: "missing" },
           { category: "竣工書類", title: "引渡確認書・取扱説明書", status: "missing" }
-        ],
-        "内装改修": [
-          { category: "契約書", title: "注文書・請書", status: "missing" },
-          { category: "設計図面", title: "平面・展開・照明図", status: "missing" },
-          { category: "確認申請・届出", title: "ビル工事届・防火対象物使用開始届", status: "missing" },
-          { category: "工程表", title: "内装工事工程表", status: "missing" },
-          { category: "竣工書類", title: "引渡書・仕上材品番リスト", status: "missing" }
         ]
       };
 
-      function uid(prefix = "id") {
-        return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      function uid(prefix = "id") { return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`; }
+      function esc(str) { return String(str ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
+      function todayStr() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+      function nowStamp() { const d = new Date(); return `${todayStr()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; }
+      function parseDate(s) { if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null; const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); }
+      function diffDays(aStr, bStr) { const a = parseDate(aStr), b = parseDate(bStr); return (a && b) ? Math.round((b.getTime() - a.getTime()) / 86400000) : null; }
+      function fmtDateShort(s) { return s ? s.replace(/-/g, "/") : "未定"; }
+      function fmtYen(n, incl = false) { const v = Number(n) || 0; return `¥${(incl ? Math.round(v * 1.1) : Math.round(v)).toLocaleString("ja-JP")}`; }
+      function cleanTel(phone) { return String(phone || "").replace(/[^\d+]/g, ""); }
+      function getStatusMeta(id) { return STATUS_LIST.find((s) => s.id === id) || STATUS_LIST[0]; }
+      function getPhaseMeta(id) { return PHOTO_PHASES.find((p) => p.id === id) || PHOTO_PHASES[1]; }
+      function getDocStatusMeta(id) { return DOC_STATUSES.find((s) => s.id === id) || DOC_STATUSES[0]; }
+
+      function makeDefaultShotList(workType) {
+        const base = DEFAULT_SHOT_LISTS[workType] || DEFAULT_SHOT_LISTS["店舗改修"];
+        return base.map((item) => ({ id: uid("shot"), ...item, donePhotoId: "" }));
       }
 
-      function esc(str) {
-        return String(str ?? "")
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;")
-          .replace(/"/g, "&quot;")
-          .replace(/'/g, "&#39;");
-      }
-
-      function todayStr() {
-        const d = new Date();
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      }
-
-      function nowStamp() {
-        const d = new Date();
-        return `${todayStr()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-      }
-
-      function parseDate(s) {
-        if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-        const [y, m, d] = s.split("-").map(Number);
-        return new Date(y, m - 1, d);
-      }
-
-      function diffDays(aStr, bStr) {
-        const a = parseDate(aStr);
-        const b = parseDate(bStr);
-        if (!a || !b) return null;
-        return Math.round((b.getTime() - a.getTime()) / 86400000);
-      }
-
-      function fmtDateShort(s) {
-        if (!s) return "未定";
-        return s.replace(/-/g, "/");
-      }
-
-      function fmtYen(n, includeTax = false) {
-        const val = Number(n) || 0;
-        const v = includeTax ? Math.round(val * 1.1) : Math.round(val);
-        return `¥${v.toLocaleString("ja-JP")}`;
-      }
-
-      function cleanTel(phone) {
-        return String(phone || "").replace(/[^\d+]/g, "");
-      }
-
-      function getStatusMeta(id) {
-        return STATUS_LIST.find((s) => s.id === id) || STATUS_LIST[0];
-      }
-
-      function getPhaseMeta(id) {
-        return PHOTO_PHASES.find((p) => p.id === id) || PHOTO_PHASES[1];
-      }
-
-      function getDocStatusMeta(id) {
-        return DOC_STATUSES.find((s) => s.id === id) || DOC_STATUSES[0];
-      }
-
-      // --- IndexedDB Photo Storage Engine (handles 100+ real iPhone photos smoothly) ---
+      // --- IndexedDB Photo Storage Engine ---
       const PhotoDB = {
         db: null,
         async open() {
@@ -214,70 +191,58 @@
               };
               req.onsuccess = () => { this.db = req.result; resolve(this.db); };
               req.onerror = () => resolve(null);
-            } catch {
-              resolve(null);
-            }
+            } catch { resolve(null); }
           });
         },
         async getAll() {
-          const db = await this.open();
-          if (!db) return [];
+          const db = await this.open(); if (!db) return [];
           return new Promise((resolve) => {
-            const tx = db.transaction("photos", "readonly");
-            const req = tx.objectStore("photos").getAll();
+            const req = db.transaction("photos", "readonly").objectStore("photos").getAll();
             req.onsuccess = () => resolve(req.result || []);
             req.onerror = () => resolve([]);
           });
         },
         async put(photo) {
-          const db = await this.open();
-          if (!db) return;
+          const db = await this.open(); if (!db) return;
           return new Promise((resolve) => {
             const tx = db.transaction("photos", "readwrite");
             tx.objectStore("photos").put(photo);
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => resolve();
+            tx.oncomplete = () => resolve(); tx.onerror = () => resolve();
           });
         },
         async delete(id) {
-          const db = await this.open();
-          if (!db) return;
+          const db = await this.open(); if (!db) return;
           return new Promise((resolve) => {
             const tx = db.transaction("photos", "readwrite");
             tx.objectStore("photos").delete(id);
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => resolve();
+            tx.oncomplete = () => resolve(); tx.onerror = () => resolve();
           });
         },
         async clear() {
-          const db = await this.open();
-          if (!db) return;
+          const db = await this.open(); if (!db) return;
           return new Promise((resolve) => {
             const tx = db.transaction("photos", "readwrite");
             tx.objectStore("photos").clear();
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => resolve();
+            tx.oncomplete = () => resolve(); tx.onerror = () => resolve();
           });
         }
       };
 
-      // --- Electronic Blackboard Drawing Engine ---
+      // --- Electronic Blackboard Drawing & Non-Destructive Re-Render Engine ---
       function drawBlackboardOnCanvas(ctx, w, h, info) {
         const styleMap = {
-          green: { bg: "rgba(22, 66, 48, 0.93)", border: "#E2E8F0", line: "rgba(255,255,255,0.45)", title: "#FDE68A", text: "#FFFFFF", label: "#CBD5E1" },
-          navy:  { bg: "rgba(15, 37, 64, 0.94)", border: "#D4A84B", line: "rgba(255,255,255,0.35)", title: "#F3D283", text: "#FFFFFF", label: "#CBD5E1" },
-          white: { bg: "rgba(255, 255, 255, 0.94)", border: "#0F2540", line: "rgba(15,37,64,0.28)", title: "#0F2540", text: "#0F172A", label: "#475569" }
+          green: { bg: "rgba(22, 66, 48, 0.94)", border: "#E2E8F0", line: "rgba(255,255,255,0.45)", title: "#FDE68A", text: "#FFFFFF", label: "#CBD5E1" },
+          navy:  { bg: "rgba(15, 37, 64, 0.95)", border: "#D4A84B", line: "rgba(255,255,255,0.35)", title: "#F3D283", text: "#FFFFFF", label: "#CBD5E1" },
+          white: { bg: "rgba(255, 255, 255, 0.95)", border: "#0F2540", line: "rgba(15,37,64,0.28)", title: "#0F2540", text: "#0F172A", label: "#475569" }
         };
         const st = styleMap[info.bbStyle] || styleMap.green;
-
-        const bw = Math.round(Math.min(w * 0.44, Math.max(w * 0.34, 290)));
+        const bw = Math.round(Math.min(w * 0.45, Math.max(w * 0.34, 290)));
         const pad = Math.round(bw * 0.04);
         const rowH = Math.round(bw * 0.135);
         const bh = rowH * 5 + pad * 2;
         const margin = Math.round(Math.min(w, h) * 0.025);
 
-        let x = margin;
-        let y = h - bh - margin;
+        let x = margin, y = h - bh - margin;
         if (info.bbPos === "br") { x = w - bw - margin; y = h - bh - margin; }
         else if (info.bbPos === "tl") { x = margin; y = margin; }
         else if (info.bbPos === "tr") { x = w - bw - margin; y = margin; }
@@ -291,13 +256,10 @@
 
         const fontBase = Math.max(12, Math.round(rowH * 0.44));
         const labelW = Math.round(bw * 0.24);
-
         const clipText = (txt, maxW, font) => {
           ctx.font = font;
           let s = String(txt || "");
-          while (s.length > 1 && ctx.measureText(s).width > maxW) {
-            s = s.slice(0, -1);
-          }
+          while (s.length > 1 && ctx.measureText(s).width > maxW) s = s.slice(0, -1);
           if (s.length < String(txt || "").length) s = s.slice(0, -1) + "…";
           return s;
         };
@@ -314,53 +276,87 @@
         rows.forEach((r, idx) => {
           const ry = y + pad + idx * rowH;
           if (idx > 0) {
-            ctx.beginPath();
-            ctx.strokeStyle = st.line;
-            ctx.lineWidth = 1;
-            ctx.moveTo(x + pad, ry);
-            ctx.lineTo(x + bw - pad, ry);
-            ctx.stroke();
+            ctx.beginPath(); ctx.strokeStyle = st.line; ctx.lineWidth = 1;
+            ctx.moveTo(x + pad, ry); ctx.lineTo(x + bw - pad, ry); ctx.stroke();
           }
           const cy = ry + rowH * 0.52;
           ctx.font = `700 ${Math.round(fontBase * 0.85)}px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif`;
           ctx.fillStyle = st.label;
           ctx.fillText(r.label, x + pad + 4, cy);
 
-          // vertical divider
-          ctx.beginPath();
-          ctx.strokeStyle = st.line;
-          ctx.moveTo(x + pad + labelW, ry + 3);
-          ctx.lineTo(x + pad + labelW, ry + rowH - 3);
-          ctx.stroke();
+          ctx.beginPath(); ctx.strokeStyle = st.line;
+          ctx.moveTo(x + pad + labelW, ry + 3); ctx.lineTo(x + pad + labelW, ry + rowH - 3); ctx.stroke();
 
           const valFont = `${r.bold ? "700" : "600"} ${fontBase}px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif`;
           ctx.fillStyle = r.bold ? st.title : st.text;
-          const maxW = bw - pad * 2 - labelW - 10;
-          ctx.fillText(clipText(r.val, maxW, valFont), x + pad + labelW + 8, cy);
+          ctx.fillText(clipText(r.val, bw - pad * 2 - labelW - 10, valFont), x + pad + labelW + 8, cy);
         });
         ctx.restore();
       }
 
-      function makeSamplePhotoDataUrl(bg1, bg2, info) {
+      function composePhotoFromRaw(rawDataUrl, bbInfo) {
+        return new Promise((resolve, reject) => {
+          if (!bbInfo.hasBlackboard) { resolve(rawDataUrl); return; }
+          const img = new Image();
+          img.onerror = reject;
+          img.onload = () => {
+            const canvas = document.createElement("canvas");
+            canvas.width = img.width;
+            canvas.height = img.height;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0);
+            drawBlackboardOnCanvas(ctx, img.width, img.height, bbInfo);
+            resolve(canvas.toDataURL("image/jpeg", 0.84));
+          };
+          img.src = rawDataUrl;
+        });
+      }
+
+      function processFileToRawAndComposite(file, bbInfo) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = reject;
+          reader.onload = () => {
+            const img = new Image();
+            img.onerror = reject;
+            img.onload = () => {
+              const maxSide = 1280;
+              let w = img.width, h = img.height;
+              if (w > maxSide || h > maxSide) {
+                if (w >= h) { h = Math.round((h * maxSide) / w); w = maxSide; }
+                else { w = Math.round((w * maxSide) / h); h = maxSide; }
+              }
+              const canvas = document.createElement("canvas");
+              canvas.width = w; canvas.height = h;
+              const ctx = canvas.getContext("2d");
+              ctx.drawImage(img, 0, 0, w, h);
+              const rawImg = canvas.toDataURL("image/jpeg", 0.84);
+              if (bbInfo.hasBlackboard) {
+                drawBlackboardOnCanvas(ctx, w, h, bbInfo);
+                resolve({ rawImg, img: canvas.toDataURL("image/jpeg", 0.84) });
+              } else {
+                resolve({ rawImg, img: rawImg });
+              }
+            };
+            img.src = reader.result;
+          };
+          reader.readAsDataURL(file);
+        });
+      }
+
+      function makeSampleRawAndImg(bg1, bg2, info) {
         const canvas = document.createElement("canvas");
-        canvas.width = 960;
-        canvas.height = 720;
+        canvas.width = 960; canvas.height = 720;
         const ctx = canvas.getContext("2d");
-
         const grad = ctx.createLinearGradient(0, 0, 960, 720);
-        grad.addColorStop(0, bg1);
-        grad.addColorStop(1, bg2);
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 960, 720);
+        grad.addColorStop(0, bg1); grad.addColorStop(1, bg2);
+        ctx.fillStyle = grad; ctx.fillRect(0, 0, 960, 720);
 
-        // Subtle architectural blueprint grid & steel frame lines
-        ctx.strokeStyle = "rgba(255,255,255,0.10)";
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = "rgba(255,255,255,0.10)"; ctx.lineWidth = 1;
         for (let x = 0; x < 960; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 720); ctx.stroke(); }
         for (let y = 0; y < 720; y += 48) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(960, y); ctx.stroke(); }
 
-        ctx.strokeStyle = "rgba(255,255,255,0.22)";
-        ctx.lineWidth = 4;
+        ctx.strokeStyle = "rgba(255,255,255,0.22)"; ctx.lineWidth = 4;
         ctx.strokeRect(180, 120, 600, 320);
         ctx.beginPath();
         ctx.moveTo(180, 120); ctx.lineTo(480, 440);
@@ -373,149 +369,85 @@
         ctx.fillText(info.sceneLabel || info.caption, 56, 78);
         ctx.fillStyle = "rgba(255,255,255,0.65)";
         ctx.font = '600 18px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
-        ctx.fillText("SAMPLE SITE PHOTO（カメラで実写を撮ると自動で黒板合成されます）", 56, 108);
+        ctx.fillText("SAMPLE PHOTO（撮影後に黒板の位置・文字・赤ペン編集を試せます）", 56, 108);
 
-        if (info.hasBlackboard) {
-          drawBlackboardOnCanvas(ctx, 960, 720, info);
-        }
-        return canvas.toDataURL("image/jpeg", 0.84);
-      }
-
-      function processCapturedImage(file, bbInfo) {
-        return new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onerror = reject;
-          reader.onload = () => {
-            const img = new Image();
-            img.onerror = reject;
-            img.onload = () => {
-              const maxSide = 1280;
-              let w = img.width;
-              let h = img.height;
-              if (w > maxSide || h > maxSide) {
-                if (w >= h) { h = Math.round((h * maxSide) / w); w = maxSide; }
-                else { w = Math.round((w * maxSide) / h); h = maxSide; }
-              }
-              const canvas = document.createElement("canvas");
-              canvas.width = w;
-              canvas.height = h;
-              const ctx = canvas.getContext("2d");
-              ctx.drawImage(img, 0, 0, w, h);
-              if (bbInfo.hasBlackboard) {
-                drawBlackboardOnCanvas(ctx, w, h, bbInfo);
-              }
-              resolve(canvas.toDataURL("image/jpeg", 0.82));
-            };
-            img.src = reader.result;
-          };
-          reader.readAsDataURL(file);
-        });
+        const rawImg = canvas.toDataURL("image/jpeg", 0.84);
+        if (info.hasBlackboard) drawBlackboardOnCanvas(ctx, 960, 720, info);
+        return { rawImg, img: canvas.toDataURL("image/jpeg", 0.84) };
       }
 
       function createSampleProjects() {
         const now = new Date().toISOString();
+        const s1 = makeDefaultShotList("S造店舗新築");
+        s1[3].donePhotoId = "pho_s1";
+        s1[4].donePhotoId = "pho_s2";
+        const s2 = makeDefaultShotList("店舗改修");
+        s2[2].donePhotoId = "pho_s3";
+        s2[4].donePhotoId = "pho_s4";
         return [
           {
-            id: "prj_cw_001",
-            code: "CW-2026-001",
-            name: "柏の葉ロードサイドカフェ新築工事",
-            workType: "S造店舗新築",
-            status: "in_progress",
-            address: "千葉県柏市若柴175-2",
-            scale: "S造 地上1階 / 延床 248㎡",
-            manager: "高橋 翔太",
-            startDate: "2026-10-15",
-            endDate: "2027-02-28",
-            progress: 58,
-            contractAmount: 68500000,
-            changeAmountNote: "外部サイン基礎増設（+120万円見積提出済）",
+            id: "prj_cw_001", code: "CW-2026-001", name: "柏の葉ロードサイドカフェ新築工事",
+            workType: "S造店舗新築", status: "in_progress", address: "千葉県柏市若柴175-2",
+            scale: "S造 地上1階 / 延床 248㎡", manager: "高橋 翔太", startDate: "2026-10-15", endDate: "2027-02-28",
+            progress: 58, contractAmount: 68500000, changeAmountNote: "外部サイン基礎増設（+120万円見積提出済）",
             client: { company: "株式会社グリーンビーンズダイニング", person: "中村 誠司", phone: "04-7123-4567", email: "nakamura@greenbeans.example.jp" },
             designer: { company: "アトリエ北川一級建築士事務所", person: "北川 裕子", phone: "03-5555-2211", email: "kitagawa@atelier-k.example.jp" },
             contacts: [{ id: "cnt_1", role: "地主・隣接管理者", company: "柏開発不動産", person: "山本 課長", phone: "04-7199-8800", email: "" }],
             siteRules: {
               keyBox: "仮設事務所入口 キーボックス【4829】 / 門扉南京錠【1015】",
-              parkingAccess: "敷地西側より進入（4t車まで可・10tは要誘導員2名）。作業時間 8:00〜18:00（日祝休工）",
-              neighborNotes: "北側マンション住民へ毎月25日に翌月工程表をポスティング。朝7:45前待機禁止。"
+              parkingAccess: "敷地西側より進入（4t車まで可）。作業時間 8:00〜18:00（日祝休工）",
+              neighborNotes: "北側マンション住民へ毎月25日に翌月工程表をポスティング。"
             },
+            shotList: s1,
             documents: [
               { id: "doc_101", category: "契約書", title: "工事請負契約書（原本回収済）", status: "ready", url: "", note: "出来高3回払い", updatedAt: "2026-10-05" },
               { id: "doc_102", category: "確認申請・届出", title: "建築確認済証・道路使用許可", status: "submitted", url: "", note: "柏警察署 許可番号 第2026-884号", updatedAt: "2026-10-12" },
-              { id: "doc_103", category: "施工図", title: "鉄骨製作図・アンカーボルト図", status: "submitted", url: "", note: "設計承認印受領済", updatedAt: "2026-11-02" },
               { id: "doc_104", category: "工程表", title: "月間工程表（2027年1月版）", status: "review", url: "", note: "厨房機器搬入日を最終確認中", updatedAt: "2026-12-20" },
               { id: "doc_105", category: "竣工書類", title: "完了検査申請書・保証書一式", status: "missing", url: "", note: "2月上旬までに準備", updatedAt: "2026-12-10" }
             ],
             memos: [
-              { id: "mm_1", date: "2026-12-23 15:30", text: "屋根折板葺き完了。サッシ搬入は1/6朝8:30確定（アルミ建具・鈴木さん確認済）" },
-              { id: "mm_2", date: "2026-12-18 11:10", text: "施主定例：カウンター高さH=950→H=900へ変更希望、設計図改訂待ち" }
+              { id: "mm_1", date: "2026-12-23 15:30", text: "屋根折板葺き完了。サッシ搬入は1/6朝8:30確定（アルミ建具・鈴木さん確認済）" }
             ],
-            updatedAt: now,
-            deleted: false
+            updatedAt: now, deleted: false
           },
           {
-            id: "prj_cw_002",
-            code: "CW-2026-002",
-            name: "南青山LUMINA 1Fアパレル店舗改修",
-            workType: "店舗改修",
-            status: "handover",
-            address: "東京都港区南青山5-8-14 青山テラスビル1F",
-            scale: "RC造 1階テナント / 112㎡",
-            manager: "佐藤 健一",
-            startDate: "2026-11-01",
-            endDate: "2027-01-10",
-            progress: 88,
-            contractAmount: 19800000,
-            changeAmountNote: "既存排水縦管腐食に伴う更新（+68万円承認済）",
+            id: "prj_cw_002", code: "CW-2026-002", name: "南青山LUMINA 1Fアパレル店舗改修",
+            workType: "店舗改修", status: "handover", address: "東京都港区南青山5-8-14 青山テラスビル1F",
+            scale: "RC造 1階テナント / 112㎡", manager: "佐藤 健一", startDate: "2026-11-01", endDate: "2027-01-10",
+            progress: 88, contractAmount: 19800000, changeAmountNote: "既存排水縦管腐食に伴う更新（+68万円承認済）",
             client: { company: "株式会社ルミナリテール", person: "佐々木 梨花", phone: "03-6411-9020", email: "sasaki@lumina-retail.example.jp" },
             designer: { company: "STUDIO NOA", person: "藤田 涼", phone: "03-5789-3344", email: "fujita@studionoa.example.jp" },
             contacts: [{ id: "cnt_2", role: "ビル管理会社", company: "青山プロパティ管理", person: "防災センター", phone: "03-3400-1122", email: "" }],
             siteRules: {
               keyBox: "防災センターにて作業員証と交換で店舗鍵借用（19:00返却厳守）",
-              parkingAccess: "地下荷捌き場 要事前予約（車高2.3m制限）。騒音作業は平日9:00〜17:00",
+              parkingAccess: "地下荷捌き場 要事前予約（車高2.3m制限）。",
               neighborNotes: "2Fクリニック診療中は振動・ハツリ作業禁止"
             },
+            shotList: s2,
             documents: [
               { id: "doc_201", category: "契約書", title: "改修工事請負契約書", status: "ready", url: "", note: "", updatedAt: "2026-10-25" },
-              { id: "doc_202", category: "確認申請・届出", title: "防火対象物使用開始届・ビルB工事申請", status: "submitted", url: "", note: "消防検査 1/7 10:00予定", updatedAt: "2026-12-15" },
+              { id: "doc_202", category: "確認申請・届出", title: "防火対象物使用開始届・ビルB工事申請", status: "submitted", url: "", note: "消防検査 1/7予定", updatedAt: "2026-12-15" },
               { id: "doc_203", category: "竣工書類", title: "引渡確認書・照明器具取説ファイル", status: "review", url: "", note: "1/8社内検査までに製本", updatedAt: "2026-12-22" }
             ],
-            memos: [
-              { id: "mm_21", date: "2026-12-24 17:00", text: "左官モールテックス仕上げ完了、養生期間48時間。1/6クリーニング手配済。" }
-            ],
-            updatedAt: now,
-            deleted: false
+            memos: [{ id: "mm_21", date: "2026-12-24 17:00", text: "左官モールテックス仕上げ完了、養生48時間。1/6クリーニング手配済。" }],
+            updatedAt: now, deleted: false
           },
           {
-            id: "prj_cw_003",
-            code: "CW-2026-003",
-            name: "船橋駅前デンタルクリニック内装新装",
-            workType: "内装改修",
-            status: "contracted",
-            address: "千葉県船橋市本町4-3-18 船橋フロントビル3F",
-            scale: "S造 3階テナント / 136㎡",
-            manager: "高橋 翔太",
-            startDate: "2027-01-18",
-            endDate: "2027-03-25",
-            progress: 12,
-            contractAmount: 24200000,
-            changeAmountNote: "X線室鉛ボード仕様確定待ち",
+            id: "prj_cw_003", code: "CW-2026-003", name: "船橋駅前デンタルクリニック内装新装",
+            workType: "内装改修", status: "contracted", address: "千葉県船橋市本町4-3-18 船橋フロントビル3F",
+            scale: "S造 3階テナント / 136㎡", manager: "高橋 翔太", startDate: "2027-01-18", endDate: "2027-03-25",
+            progress: 12, contractAmount: 24200000, changeAmountNote: "X線室鉛ボード仕様確定待ち",
             client: { company: "医療法人社団 船橋スマイル歯科", person: "院長 渡辺 隆", phone: "047-422-7788", email: "watanabe@funabashi-smile.example.jp" },
             designer: { company: "メディカル空間設計株式会社", person: "小川 真一", phone: "03-5201-6677", email: "ogawa@med-space.example.jp" },
             contacts: [],
-            siteRules: {
-              keyBox: "着工前オリエンテーション（1/12）にて鍵受領予定",
-              parkingAccess: "近隣コインパーキング利用。人荷用EV養生必須。",
-              neighborNotes: "下階（2F学習塾）夕方16時以降は静粛作業のみ"
-            },
+            siteRules: { keyBox: "1/12オリエンテーションにて鍵受領予定", parkingAccess: "近隣コインP利用。人荷用EV養生必須。", neighborNotes: "2F学習塾 16時以降は静粛作業のみ" },
+            shotList: makeDefaultShotList("店舗改修"),
             documents: [
               { id: "doc_301", category: "契約書", title: "工事請負契約書", status: "ready", url: "", note: "12/20締結済", updatedAt: "2026-12-20" },
-              { id: "doc_302", category: "設計図面", title: "実施設計図・歯科ユニット給排水図", status: "review", url: "", note: "メーカー配管図待ち", updatedAt: "2026-12-22" },
               { id: "doc_303", category: "確認申請・届出", title: "ビル工事申請・保健所事前協議図", status: "missing", url: "", note: "1/8までにビル管理提出", updatedAt: "2026-12-21" }
             ],
-            memos: [
-              { id: "mm_31", date: "2026-12-22 14:20", text: "既存床スラブのコア抜き可否をビル管理へ確認依頼中。" }
-            ],
-            updatedAt: now,
-            deleted: false
+            memos: [{ id: "mm_31", date: "2026-12-22 14:20", text: "既存床スラブのコア抜き可否をビル管理へ確認依頼中。" }],
+            updatedAt: now, deleted: false
           }
         ];
       }
@@ -551,22 +483,15 @@
             hasBlackboard: true, bbStyle: "white", bbPos: "br", bg1: "#3F4E4F", bg2: "#738678", sceneLabel: "内装左官 仕上げ完了"
           }
         ];
-        return specs.map((s) => ({
-          id: s.id,
-          projectId: s.projectId,
-          trade: s.trade,
-          location: s.location,
-          phase: s.phase,
-          takenAt: s.takenAt,
-          photographer: s.photographer,
-          caption: s.caption,
-          comment: s.comment,
-          hasBlackboard: s.hasBlackboard,
-          bbStyle: s.bbStyle,
-          bbPos: s.bbPos,
-          img: makeSamplePhotoDataUrl(s.bg1, s.bg2, s),
-          createdAt: new Date().toISOString()
-        }));
+        return specs.map((s) => {
+          const imgs = makeSampleRawAndImg(s.bg1, s.bg2, s);
+          return {
+            id: s.id, projectId: s.projectId, trade: s.trade, location: s.location, phase: s.phase,
+            takenAt: s.takenAt, photographer: s.photographer, caption: s.caption, comment: s.comment,
+            hasBlackboard: s.hasBlackboard, bbStyle: s.bbStyle, bbPos: s.bbPos,
+            rawImg: imgs.rawImg, img: imgs.img, createdAt: new Date().toISOString()
+          };
+        });
       }
 
       function loadProjectsState() {
@@ -575,44 +500,43 @@
           if (raw) {
             const parsed = JSON.parse(raw);
             if (parsed && Array.isArray(parsed.projects)) {
-              return { includeTax: !!parsed.includeTax, projects: parsed.projects };
+              parsed.projects.forEach((p) => { if (!Array.isArray(p.shotList)) p.shotList = makeDefaultShotList(p.workType); });
+              return { includeTax: !!parsed.includeTax, companyName: parsed.companyName || "CAMEL WORKS", projects: parsed.projects };
             }
           }
         } catch {}
-        return { includeTax: false, projects: createSampleProjects() };
+        return { includeTax: false, companyName: "CAMEL WORKS", projects: createSampleProjects() };
       }
 
       function loadCapturePrefs() {
-        try {
-          const raw = localStorage.getItem(CAPTURE_PREFS_KEY);
-          if (raw) return JSON.parse(raw);
-        } catch {}
+        try { const raw = localStorage.getItem(CAPTURE_PREFS_KEY); if (raw) return JSON.parse(raw); } catch {}
         return {
-          projectId: "",
-          trade: "内装仕上",
-          location: "",
-          phase: "during",
-          caption: "",
-          comment: "",
-          photographer: "高橋 翔太",
-          hasBlackboard: true,
-          bbStyle: "green",
-          bbPos: "bl"
+          projectId: "", trade: "内装仕上", location: "", phase: "during",
+          caption: "", comment: "", photographer: "高橋 翔太",
+          hasBlackboard: true, bbStyle: "green", bbPos: "bl", pendingShotItemId: ""
         };
+      }
+
+      function loadBbTemplates() {
+        try { const raw = localStorage.getItem(BB_TEMPLATES_KEY); if (raw) { const p = JSON.parse(raw); if (Array.isArray(p) && p.length) return p; } } catch {}
+        return DEFAULT_BB_TEMPLATES;
       }
 
       let state = loadProjectsState();
       let photos = [];
       let capturePrefs = loadCapturePrefs();
+      let bbTemplates = loadBbTemplates();
 
       const ui = {
         tab: "list",               // list | capture | photos | tools
         toolsSubTab: "calendar",   // calendar | docs | settings
-        selectedId: null,          // project room ID
+        selectedId: null,
         roomTab: "photos",         // photos | overview | docs | memos
-        roomPhotoView: "grid",     // grid | folder | ledger
+        roomPhotoView: "grid",     // grid | folder | checklist | ledger
         photoTradeFilter: "all",
         photoPhaseFilter: "all",
+        ledgerPerPage: 3,          // 2 | 3
+        ledgerCover: true,
         allPhotosProjectFilter: "all",
         allPhotosLedgerMode: false,
         search: "",
@@ -629,16 +553,13 @@
             schema: "camel-works-projects-v1",
             updatedAt: new Date().toISOString(),
             includeTax: state.includeTax,
+            companyName: state.companyName || "CAMEL WORKS",
             projects: state.projects
           }));
-        } catch {
-          toast("案件データの保存に失敗しました", "err");
-        }
+        } catch { toast("案件データの保存に失敗しました", "err"); }
       }
-
-      function saveCapturePrefs() {
-        try { localStorage.setItem(CAPTURE_PREFS_KEY, JSON.stringify(capturePrefs)); } catch {}
-      }
+      function saveCapturePrefs() { try { localStorage.setItem(CAPTURE_PREFS_KEY, JSON.stringify(capturePrefs)); } catch {} }
+      function saveBbTemplates() { try { localStorage.setItem(BB_TEMPLATES_KEY, JSON.stringify(bbTemplates)); } catch {} }
 
       let toastTimer = null;
       function toast(msg, type = "ok") {
@@ -652,36 +573,27 @@
 
       function activeProjects() { return state.projects.filter((p) => !p.deleted); }
       function trashedProjects() { return state.projects.filter((p) => p.deleted); }
-
       function getProjectPhotos(projectId) {
-        return photos
-          .filter((ph) => ph.projectId === projectId)
-          .sort((a, b) => (b.takenAt || b.createdAt || "").localeCompare(a.takenAt || a.createdAt || ""));
+        return photos.filter((ph) => ph.projectId === projectId).sort((a, b) => (b.takenAt || b.createdAt || "").localeCompare(a.takenAt || a.createdAt || ""));
       }
-
       function nextProjectCode() {
         const year = new Date().getFullYear();
         const re = new RegExp(`^CW-${year}-(\\d+)$`);
         let maxN = 0;
-        for (const p of state.projects) {
-          const m = String(p.code || "").match(re);
-          if (m) maxN = Math.max(maxN, parseInt(m[1], 10));
-        }
+        for (const p of state.projects) { const m = String(p.code || "").match(re); if (m) maxN = Math.max(maxN, parseInt(m[1], 10)); }
         return `CW-${year}-${String(maxN + 1).padStart(3, "0")}`;
       }
 
       function remainBadge(p) {
-        if (p.status === "completed") return `<span class="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">竣工済</span>`;
-        if (p.status === "lost") return `<span class="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-500">停止</span>`;
-        const today = todayStr();
-        const toStart = diffDays(today, p.startDate);
-        const toEnd = diffDays(today, p.endDate);
-        if (toStart !== null && toStart > 0) return `<span class="inline-flex items-center rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-700">着工まで ${toStart}日</span>`;
+        if (p.status === "completed") return `<span class="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">竣工済</span>`;
+        if (p.status === "lost") return `<span class="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-500">停止</span>`;
+        const today = todayStr(), toStart = diffDays(today, p.startDate), toEnd = diffDays(today, p.endDate);
+        if (toStart !== null && toStart > 0) return `<span class="inline-flex rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-700">着工まで ${toStart}日</span>`;
         if (toEnd === null) return "";
-        if (toEnd < 0) return `<span class="inline-flex items-center rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">${Math.abs(toEnd)}日超過</span>`;
-        if (toEnd === 0) return `<span class="inline-flex items-center rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">本日竣工</span>`;
-        if (toEnd <= 14) return `<span class="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">残り ${toEnd}日</span>`;
-        return `<span class="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">残り ${toEnd}日</span>`;
+        if (toEnd < 0) return `<span class="inline-flex rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">${Math.abs(toEnd)}日超過</span>`;
+        if (toEnd === 0) return `<span class="inline-flex rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">本日竣工</span>`;
+        if (toEnd <= 14) return `<span class="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">残り ${toEnd}日</span>`;
+        return `<span class="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">残り ${toEnd}日</span>`;
       }
 
       function isStandaloneMode() {
@@ -695,7 +607,7 @@
             <div class="flex items-center justify-between gap-2 rounded-xl bg-[#0F2540] text-white px-3.5 py-2.5 shadow-sm">
               <div class="text-xs leading-snug">
                 <div class="font-bold text-[#F3D283]">iPhoneホーム画面にアプリ追加できます</div>
-                <div class="text-[11px] text-slate-200 mt-0.5">Safari下の「□↑」→「ホーム画面に追加」で全画面アプリ化</div>
+                <div class="text-[11px] text-slate-200 mt-0.5">Safari下の「□↑」→「ホーム画面に追加」で全画面起動</div>
               </div>
               <button data-dismiss-banner="1" class="shrink-0 rounded-lg bg-white/15 px-2.5 py-1.5 text-[11px] font-semibold">閉じる</button>
             </div>
@@ -709,26 +621,19 @@
           return `
             <header class="no-print sticky top-0 z-30 bg-[#0F2540] text-white shadow-sm safe-top">
               <div class="mx-auto max-w-5xl px-3 sm:px-5 pb-3 flex items-center justify-between gap-2">
-                <button data-back-list="1" class="flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-2 text-xs font-bold hover:bg-white/20 active:scale-95 transition shrink-0">
-                  <span>←</span><span>案件</span>
-                </button>
+                <button data-back-list="1" class="flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-2 text-xs font-bold hover:bg-white/20 shrink-0"><span>←</span><span>案件</span></button>
                 <div class="min-w-0 text-center flex-1">
                   <div class="text-[10px] tracking-wider text-[#E6C57A] font-bold">${esc(selected.code)}</div>
                   <div class="text-xs sm:text-sm font-extrabold truncate">${esc(selected.name)}</div>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
-                  <button data-jump-capture="${selected.id}" class="rounded-lg bg-[#D4A84B] text-[#0F2540] px-2.5 py-2 text-xs font-extrabold hover:brightness-105 active:scale-95 transition">
-                    📷 撮影
-                  </button>
-                  <button data-edit-project="${selected.id}" class="rounded-lg bg-white/15 text-white px-2.5 py-2 text-xs font-bold hover:bg-white/25">
-                    編集
-                  </button>
+                  <button data-jump-capture="${selected.id}" class="rounded-lg bg-[#D4A84B] text-[#0F2540] px-2.5 py-2 text-xs font-extrabold active:scale-95 transition">📷 撮影</button>
+                  <button data-edit-project="${selected.id}" class="rounded-lg bg-white/15 text-white px-2.5 py-2 text-xs font-bold">編集</button>
                 </div>
               </div>
             </header>
           `;
         }
-
         return `
           <header class="no-print sticky top-0 z-30 bg-[#0F2540] text-white shadow-sm safe-top">
             <div class="mx-auto max-w-5xl px-3 sm:px-5 pb-3 flex items-center justify-between gap-2">
@@ -740,12 +645,8 @@
                 </div>
               </div>
               <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                <button data-toggle-tax="1" class="rounded-lg border border-white/25 bg-white/10 px-2.5 py-1.5 text-[11px] font-bold hover:bg-white/20">
-                  ${state.includeTax ? "税込" : "税抜"}
-                </button>
-                <button data-open-new="1" class="rounded-lg bg-[#D4A84B] text-[#0F2540] px-3 py-1.5 text-xs font-extrabold shadow-sm hover:brightness-105 active:scale-95 transition">
-                  ＋ 新規案件
-                </button>
+                <button data-toggle-tax="1" class="rounded-lg border border-white/25 bg-white/10 px-2.5 py-1.5 text-[11px] font-bold">${state.includeTax ? "税込" : "税抜"}</button>
+                <button data-open-new="1" class="rounded-lg bg-[#D4A84B] text-[#0F2540] px-3 py-1.5 text-xs font-extrabold shadow-sm active:scale-95 transition">＋ 新規案件</button>
               </div>
             </div>
             <div class="hidden md:block border-t border-white/10 bg-[#0B1C31]">
@@ -756,9 +657,7 @@
                   ["photos", `全現場 写真 (${photos.length})`],
                   ["tools", "工期・書類・設定"]
                 ].map(([k, label]) => `
-                  <button data-tab="${k}" class="px-4 py-2.5 text-xs font-bold border-b-2 transition ${ui.tab === k ? "border-[#D4A84B] text-white" : "border-transparent text-slate-300 hover:text-white"}">
-                    ${label}
-                  </button>
+                  <button data-tab="${k}" class="px-4 py-2.5 text-xs font-bold border-b-2 transition ${ui.tab === k ? "border-[#D4A84B] text-white" : "border-transparent text-slate-300 hover:text-white"}">${label}</button>
                 `).join("")}
               </div>
             </div>
@@ -779,19 +678,16 @@
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
                 <span class="text-[10px] mt-0.5">案件</span>
               </button>
-
               <button data-tab="capture" class="flex flex-col items-center justify-center -mt-3">
                 <span class="w-12 h-12 rounded-2xl flex items-center justify-center shadow-lg transition active:scale-95 ${ui.tab === "capture" ? "bg-[#D4A84B] text-[#0F2540] ring-4 ring-[#0F2540]/15" : "bg-[#0F2540] text-white"}">
                   <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                 </span>
                 <span class="text-[10px] mt-0.5 font-extrabold ${ui.tab === "capture" ? "text-[#0F2540]" : "text-slate-600"}">撮影</span>
               </button>
-
               <button data-tab="photos" class="flex flex-col items-center justify-center py-1 ${ui.tab === "photos" ? "text-[#0F2540] font-extrabold" : "text-slate-400 font-medium"}">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
                 <span class="text-[10px] mt-0.5">写真 (${photos.length})</span>
               </button>
-
               <button data-tab="tools" class="relative flex flex-col items-center justify-center py-1 ${ui.tab === "tools" ? "text-[#0F2540] font-extrabold" : "text-slate-400 font-medium"}">
                 <div class="relative">
                   <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
@@ -804,7 +700,7 @@
         `;
       }
 
-      // --- 1. Projects List (ANDPAD-style site cards with cover photo & photo count) ---
+      // --- 1. Projects List ---
       function renderListView() {
         const all = activeProjects();
         const inProgressCount = all.filter((p) => p.status === "in_progress" || p.status === "handover").length;
@@ -814,9 +710,8 @@
 
         const q = ui.search.trim().toLowerCase();
         const filtered = all.filter((p) => {
-          if (ui.statusFilter === "pre") {
-            if (p.status !== "lead" && p.status !== "estimating") return false;
-          } else if (ui.statusFilter !== "all" && p.status !== ui.statusFilter) return false;
+          if (ui.statusFilter === "pre") { if (p.status !== "lead" && p.status !== "estimating") return false; }
+          else if (ui.statusFilter !== "all" && p.status !== ui.statusFilter) return false;
           if (q) {
             const hay = [p.code, p.name, p.address, p.workType, p.manager, p.client?.company, p.client?.person].join(" ").toLowerCase();
             if (!hay.includes(q)) return false;
@@ -839,14 +734,10 @@
 
         return `
           <div class="mx-auto max-w-5xl w-full px-3 sm:px-5 pt-3 pb-28 md:pb-12 space-y-3.5 animate-in">
-            <!-- Top KPI Strip -->
             <div class="grid grid-cols-3 gap-2 sm:gap-3">
               <div class="rounded-2xl bg-white p-3 border border-slate-200/80 shadow-sm">
                 <div class="text-[11px] font-semibold text-slate-500">稼働中の現場</div>
-                <div class="mt-0.5 flex items-baseline gap-1">
-                  <span class="num text-xl sm:text-2xl font-extrabold text-[#0F2540]">${inProgressCount}</span>
-                  <span class="text-xs text-slate-400 font-semibold">現場</span>
-                </div>
+                <div class="mt-0.5 flex items-baseline gap-1"><span class="num text-xl sm:text-2xl font-extrabold text-[#0F2540]">${inProgressCount}</span><span class="text-xs text-slate-400 font-semibold">現場</span></div>
               </div>
               <div class="rounded-2xl bg-white p-3 border border-slate-200/80 shadow-sm">
                 <div class="text-[11px] font-semibold text-slate-500">進行中 契約額</div>
@@ -854,15 +745,11 @@
                 <div class="text-[10px] text-slate-400">${state.includeTax ? "税込" : "税抜"}</div>
               </div>
               <button data-tab="photos" class="text-left rounded-2xl bg-white p-3 border border-slate-200/80 shadow-sm hover:border-[#0F2540]/40">
-                <div class="text-[11px] font-semibold text-slate-500">登録写真</div>
-                <div class="mt-0.5 flex items-baseline gap-1">
-                  <span class="num text-xl sm:text-2xl font-extrabold text-[#0F2540]">${photos.length}</span>
-                  <span class="text-xs text-slate-400 font-semibold">枚</span>
-                </div>
+                <div class="text-[11px] font-semibold text-slate-500">工事写真</div>
+                <div class="mt-0.5 flex items-baseline gap-1"><span class="num text-xl sm:text-2xl font-extrabold text-[#0F2540]">${photos.length}</span><span class="text-xs text-slate-400 font-semibold">枚</span></div>
               </button>
             </div>
 
-            <!-- Search & Chips -->
             <div class="rounded-2xl bg-white p-3 border border-slate-200/80 shadow-sm space-y-2.5">
               <div class="flex gap-2">
                 <div class="relative flex-1">
@@ -876,13 +763,10 @@
                 </select>
               </div>
               <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                ${chips.map((c) => `
-                  <button data-status-chip="${c.k}" class="shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition ${ui.statusFilter === c.k ? "bg-[#0F2540] text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}">${c.label}</button>
-                `).join("")}
+                ${chips.map((c) => `<button data-status-chip="${c.k}" class="shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition ${ui.statusFilter === c.k ? "bg-[#0F2540] text-white" : "bg-slate-100 text-slate-600"}">${c.label}</button>`).join("")}
               </div>
             </div>
 
-            <!-- Site Cards (ANDPAD style) -->
             ${filtered.length === 0 ? `
               <div class="rounded-2xl bg-white border border-dashed border-slate-300 p-10 text-center space-y-3">
                 <div class="text-sm font-bold text-slate-700">${all.length === 0 ? "案件がまだありません" : "条件に一致する案件がありません"}</div>
@@ -896,16 +780,14 @@
                   const cover = pPhotos[0]?.img || "";
                   const mapUrl = p.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address)}` : "";
                   const tel = cleanTel(p.client?.phone);
+                  const shotDone = (p.shotList || []).filter((x) => x.donePhotoId).length;
+                  const shotTotal = (p.shotList || []).length;
                   return `
                     <article data-open-room="${p.id}" class="cursor-pointer rounded-2xl bg-white border border-slate-200/90 shadow-sm hover:border-[#0F2540]/50 hover:shadow-md transition overflow-hidden flex flex-col active:scale-[0.995]">
                       <div class="p-3.5 flex gap-3">
-                        <!-- Thumbnail (latest site photo) -->
                         <div class="relative w-24 h-24 rounded-xl bg-slate-100 shrink-0 overflow-hidden border border-slate-200 flex items-center justify-center">
-                          ${cover
-                            ? `<img src="${cover}" alt="${esc(p.name)}" class="w-full h-full object-cover" />`
-                            : `<div class="text-center text-slate-400 px-1"><div class="text-lg">📷</div><div class="text-[10px] font-bold">写真なし</div></div>`
-                          }
-                          <span class="absolute bottom-1 right-1 rounded-md bg-black/70 text-white px-1.5 py-0.5 text-[10px] font-bold num">📷 ${pPhotos.length}</span>
+                          ${cover ? `<img src="${cover}" alt="${esc(p.name)}" class="w-full h-full object-cover" />` : `<div class="text-center text-slate-400 px-1"><div class="text-lg">📷</div><div class="text-[10px] font-bold">写真なし</div></div>`}
+                          <span class="absolute bottom-1 right-1 rounded-md bg-black/75 text-white px-1.5 py-0.5 text-[10px] font-bold num">📷 ${pPhotos.length}</span>
                         </div>
                         <div class="min-w-0 flex-1 flex flex-col justify-between">
                           <div>
@@ -914,7 +796,7 @@
                               <span class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ring-1 ${st.bg} ${st.text} ${st.ring}">${st.label}</span>
                             </div>
                             <h3 class="mt-1 text-[14px] font-extrabold text-slate-900 leading-snug line-clamp-2">${esc(p.name)}</h3>
-                            <div class="mt-0.5 text-[11px] text-slate-500 truncate">${esc(p.client?.company || "施主未設定")} ・ 担当:${esc(p.manager || "-")}</div>
+                            <div class="mt-0.5 text-[11px] text-slate-500 truncate">${esc(p.client?.company || "施主未設定")} ・ 撮影済 ${shotDone}/${shotTotal}</div>
                           </div>
                           <div class="mt-2 flex items-center justify-between gap-2 text-[11px]">
                             <span class="num text-slate-600 font-semibold">${fmtDateShort(p.startDate)}〜${fmtDateShort(p.endDate)}</span>
@@ -922,14 +804,12 @@
                           </div>
                         </div>
                       </div>
-
-                      <!-- Quick Action Footer -->
                       <div class="px-3.5 py-2.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2">
                         <div class="num text-sm font-extrabold text-[#0F2540]">${fmtYen(p.contractAmount, state.includeTax)}</div>
                         <div class="flex items-center gap-1.5">
-                          ${mapUrl ? `<a href="${mapUrl}" target="_blank" rel="noopener" data-stop-prop="1" class="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100">地図</a>` : ""}
-                          ${tel ? `<a href="tel:${tel}" data-stop-prop="1" class="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-50">☎ 施主</a>` : ""}
-                          <button data-jump-capture="${p.id}" data-stop-prop="1" class="rounded-lg bg-[#0F2540] text-white px-2.5 py-1.5 text-[11px] font-bold hover:bg-[#1B3B6F]">📷 撮る</button>
+                          ${mapUrl ? `<a href="${mapUrl}" target="_blank" rel="noopener" data-stop-prop="1" class="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-700">地図</a>` : ""}
+                          ${tel ? `<a href="tel:${tel}" data-stop-prop="1" class="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-emerald-700">☎ 施主</a>` : ""}
+                          <button data-jump-capture="${p.id}" data-stop-prop="1" class="rounded-lg bg-[#0F2540] text-white px-2.5 py-1.5 text-[11px] font-bold">📷 撮る</button>
                         </div>
                       </div>
                     </article>
@@ -941,7 +821,7 @@
         `;
       }
 
-      // --- 2. Capture Studio (ANDPAD-style Camera + Electronic Blackboard) ---
+      // --- 2. Capture Studio (ANDPAD Camera + Templates + Live Electronic Blackboard) ---
       function renderCaptureView() {
         const list = activeProjects();
         if (!capturePrefs.projectId || !list.some((p) => p.id === capturePrefs.projectId)) {
@@ -950,7 +830,6 @@
         }
         const proj = list.find((p) => p.id === capturePrefs.projectId);
         const recent = proj ? getProjectPhotos(proj.id).slice(0, 6) : photos.slice(0, 6);
-
         const bbBgCls = capturePrefs.bbStyle === "green"
           ? "bg-[#164230] text-white border-slate-200"
           : capturePrefs.bbStyle === "navy"
@@ -965,37 +844,51 @@
                 <button data-open-new="1" class="rounded-xl bg-[#0F2540] text-white px-4 py-2.5 text-xs font-bold">＋ 新規案件を登録</button>
               </div>
             ` : `
-              <!-- Primary Camera Launch Panel -->
+              <!-- Shutter Hero -->
               <div class="rounded-2xl bg-[#0F2540] text-white p-4 shadow-md space-y-3">
                 <div class="flex items-center justify-between gap-2">
                   <div>
-                    <div class="text-[11px] font-bold text-[#E6C57A]">ANDPAD風 電子小黒板カメラ</div>
-                    <div class="text-sm font-extrabold">撮るだけで現場・工種フォルダへ自動保存</div>
+                    <div class="text-[11px] font-bold text-[#E6C57A]">ANDPAD式 電子小黒板カメラ</div>
+                    <div class="text-xs sm:text-sm font-extrabold">元画像も保持・撮影後に黒板文字＆位置変更OK</div>
                   </div>
                   <label class="flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-bold cursor-pointer select-none">
                     <input id="cap-bb-toggle" type="checkbox" ${capturePrefs.hasBlackboard ? "checked" : ""} class="w-4 h-4 accent-[#D4A84B]" />
                     <span>黒板 ${capturePrefs.hasBlackboard ? "ON" : "OFF"}</span>
                   </label>
                 </div>
-
-                <!-- Giant One-Handed Shutter Buttons -->
                 <div class="grid grid-cols-5 gap-2">
                   <button id="btn-launch-camera" ${ui.isProcessingPhoto ? "disabled" : ""} class="col-span-3 rounded-2xl bg-[#D4A84B] text-[#0F2540] py-4 px-3 text-sm font-extrabold shadow-lg active:scale-95 transition flex items-center justify-center gap-2">
                     <span class="text-lg">📷</span>
-                    <span>${ui.isProcessingPhoto ? "処理中..." : "カメラで撮影"}</span>
+                    <span>${ui.isProcessingPhoto ? "合成・保存中..." : "カメラで撮影"}</span>
                   </button>
-                  <button id="btn-launch-album" ${ui.isProcessingPhoto ? "disabled" : ""} class="col-span-2 rounded-2xl bg-white/15 border border-white/25 text-white py-4 px-2 text-xs font-extrabold active:scale-95 transition flex items-center justify-center gap-1.5 hover:bg-white/25">
+                  <button id="btn-launch-album" ${ui.isProcessingPhoto ? "disabled" : ""} class="col-span-2 rounded-2xl bg-white/15 border border-white/25 text-white py-4 px-2 text-xs font-extrabold active:scale-95 transition flex items-center justify-center gap-1.5">
                     <span>🖼</span>
                     <span>アルバム一括</span>
                   </button>
                 </div>
               </div>
 
+              <!-- Quick Blackboard Templates Strip -->
+              <div class="rounded-2xl bg-white border border-slate-200 shadow-sm p-3 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-extrabold text-[#0F2540]">黒板テンプレート（1タップで入力）</span>
+                  <button id="btn-save-bb-tpl" class="rounded-lg bg-slate-100 hover:bg-slate-200 text-[#0F2540] px-2.5 py-1 text-[11px] font-bold">＋ 今の内容をテンプレ保存</button>
+                </div>
+                <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  ${bbTemplates.map((t) => `
+                    <div class="shrink-0 inline-flex items-center rounded-full border border-slate-200 bg-slate-50 overflow-hidden">
+                      <button data-apply-tpl="${t.id}" class="px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-[#0F2540] hover:text-white transition">${esc(t.name)}</button>
+                      ${t.custom ? `<button data-del-tpl="${t.id}" class="pr-2 pl-0.5 text-slate-400 hover:text-rose-600 text-xs font-bold">×</button>` : ""}
+                    </div>
+                  `).join("")}
+                </div>
+              </div>
+
               <!-- Live Blackboard Preview -->
               ${capturePrefs.hasBlackboard ? `
                 <div class="rounded-2xl bg-slate-800 p-3 shadow-inner space-y-2">
-                  <div class="flex items-center justify-between text-[11px] text-slate-300 font-bold">
-                    <span>電子小黒板プレビュー（写真に自動合成されます）</span>
+                  <div class="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-slate-300 font-bold">
+                    <span>黒板プレビュー</span>
                     <div class="flex items-center gap-1">
                       ${[["green","緑"],["navy","紺"],["white","白"]].map(([k, lbl]) => `
                         <button data-bb-style="${k}" class="px-2 py-0.5 rounded text-[10px] font-bold ${capturePrefs.bbStyle === k ? "bg-[#D4A84B] text-[#0F2540]" : "bg-white/10 text-slate-200"}">${lbl}</button>
@@ -1016,15 +909,14 @@
                 </div>
               ` : ""}
 
-              <!-- Capture Tagging Form (Persisted automatically for rapid shooting) -->
+              <!-- Capture Tagging Form -->
               <div class="rounded-2xl bg-white border border-slate-200 shadow-sm p-4 space-y-3">
                 <label class="block space-y-1">
                   <span class="text-xs font-extrabold text-[#0F2540]">撮影する現場（案件）</span>
-                  <select id="cap-project" class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm font-bold text-slate-900">
+                  <select id="cap-project" class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm font-bold">
                     ${list.map((p) => `<option value="${p.id}" ${capturePrefs.projectId === p.id ? "selected" : ""}>${esc(p.code)}｜${esc(p.name)}</option>`).join("")}
                   </select>
                 </label>
-
                 <div class="grid grid-cols-2 gap-2.5">
                   <label class="block space-y-1">
                     <span class="text-xs font-bold text-slate-600">工種フォルダ</span>
@@ -1039,40 +931,26 @@
                     </select>
                   </label>
                 </div>
-
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <label class="block space-y-1">
-                    <span class="text-xs font-bold text-slate-600">施工箇所（例：1F 厨房・X1柱脚）</span>
-                    <input id="cap-location" value="${esc(capturePrefs.location)}" placeholder="例：1F 客席北壁" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                  </label>
-                  <label class="block space-y-1">
-                    <span class="text-xs font-bold text-slate-600">黒板タイトル・内容</span>
-                    <input id="cap-caption" value="${esc(capturePrefs.caption)}" placeholder="例：下地LGS組状況 / 配管耐圧試験" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                  </label>
+                  <label class="block space-y-1"><span class="text-xs font-bold text-slate-600">施工箇所</span><input id="cap-location" value="${esc(capturePrefs.location)}" placeholder="例：1F 客席北壁・X1柱脚" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></label>
+                  <label class="block space-y-1"><span class="text-xs font-bold text-slate-600">黒板内容・タイトル</span><input id="cap-caption" value="${esc(capturePrefs.caption)}" placeholder="例：配筋検査 / 配管耐圧試験" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></label>
                 </div>
-
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <label class="block space-y-1">
-                    <span class="text-xs font-bold text-slate-600">撮影者（黒板表示名）</span>
-                    <input id="cap-photographer" value="${esc(capturePrefs.photographer)}" placeholder="例：高橋 翔太" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                  </label>
-                  <label class="block space-y-1">
-                    <span class="text-xs font-bold text-slate-600">台帳コメント（任意）</span>
-                    <input id="cap-comment" value="${esc(capturePrefs.comment)}" placeholder="例：設計図通り施工確認済" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                  </label>
+                  <label class="block space-y-1"><span class="text-xs font-bold text-slate-600">撮影者</span><input id="cap-photographer" value="${esc(capturePrefs.photographer)}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></label>
+                  <label class="block space-y-1"><span class="text-xs font-bold text-slate-600">台帳メモ（任意）</span><input id="cap-comment" value="${esc(capturePrefs.comment)}" placeholder="例：設計図通り施工確認済" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></label>
                 </div>
               </div>
 
-              <!-- Recently Shot in this Project -->
+              <!-- Recent Photos -->
               <div class="rounded-2xl bg-white border border-slate-200 shadow-sm p-4 space-y-2.5">
                 <div class="flex items-center justify-between">
                   <div class="text-xs font-extrabold text-[#0F2540]">この現場の直近写真 (${proj ? getProjectPhotos(proj.id).length : 0}枚)</div>
-                  ${proj ? `<button data-open-room-photos="${proj.id}" class="text-xs font-bold text-[#1B3B6F] hover:underline">すべて見る →</button>` : ""}
+                  ${proj ? `<button data-open-room-photos="${proj.id}" class="text-xs font-bold text-[#1B3B6F] hover:underline">現場フォルダへ →</button>` : ""}
                 </div>
-                ${recent.length === 0 ? `<div class="text-xs text-slate-400 text-center py-4">まだ写真がありません。上の「カメラで撮影」からすぐ登録できます。</div>` : `
+                ${recent.length === 0 ? `<div class="text-xs text-slate-400 text-center py-4">まだ写真がありません。</div>` : `
                   <div class="grid grid-cols-3 gap-2">
                     ${recent.map((ph) => `
-                      <button data-open-photo="${ph.id}" class="relative aspect-[4/3] rounded-xl overflow-hidden bg-slate-100 border border-slate-200 group">
+                      <button data-open-photo="${ph.id}" class="relative aspect-[4/3] rounded-xl overflow-hidden bg-slate-100 border border-slate-200">
                         <img src="${ph.img}" alt="${esc(ph.caption)}" class="w-full h-full object-cover" />
                         <span class="absolute bottom-1 left-1 right-1 truncate rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-bold text-white text-left">${esc(ph.trade)}</span>
                       </button>
@@ -1085,14 +963,12 @@
         `;
       }
 
-      // --- 3. Project Room (ANDPAD-style per-site room: Photos / Info / Docs / Memos) ---
+      // --- 3. Project Room ---
       function renderProjectRoom(p) {
         const pPhotos = getProjectPhotos(p.id);
         const pendingDocs = (p.documents || []).filter((d) => d.status === "missing" || d.status === "review").length;
-
         return `
           <div class="mx-auto max-w-4xl w-full px-3 sm:px-5 pt-3 pb-16 space-y-3.5 animate-in print-full">
-            <!-- Room Sub Tabs -->
             <div class="no-print grid grid-cols-4 gap-1 rounded-xl bg-slate-200/80 p-1">
               ${[
                 ["photos", `📷 写真(${pPhotos.length})`],
@@ -1100,12 +976,9 @@
                 ["docs", `資料${pendingDocs > 0 ? `(${pendingDocs})` : ""}`],
                 ["memos", "現場メモ"]
               ].map(([k, label]) => `
-                <button data-room-tab="${k}" class="rounded-lg py-2 text-xs font-extrabold transition ${ui.roomTab === k ? "bg-white text-[#0F2540] shadow-sm" : "text-slate-600"}">
-                  ${label}
-                </button>
+                <button data-room-tab="${k}" class="rounded-lg py-2 text-xs font-extrabold transition ${ui.roomTab === k ? "bg-white text-[#0F2540] shadow-sm" : "text-slate-600"}">${label}</button>
               `).join("")}
             </div>
-
             ${ui.roomTab === "photos" ? renderRoomPhotos(p, pPhotos)
               : ui.roomTab === "overview" ? renderRoomOverview(p)
               : ui.roomTab === "docs" ? renderRoomDocs(p)
@@ -1120,158 +993,206 @@
           if (ui.photoPhaseFilter !== "all" && ph.phase !== ui.photoPhaseFilter) return false;
           return true;
         });
-
         const tradeCounts = {};
         for (const ph of pPhotos) tradeCounts[ph.trade] = (tradeCounts[ph.trade] || 0) + 1;
+        const shotList = p.shotList || [];
+        const shotDone = shotList.filter((s) => s.donePhotoId && photos.some((ph) => ph.id === s.donePhotoId)).length;
 
         return `
           <div class="space-y-3">
-            <!-- Quick Action Bar -->
             <div class="no-print rounded-2xl bg-white border border-slate-200 shadow-sm p-3 space-y-2.5">
               <div class="grid grid-cols-2 gap-2">
-                <button data-jump-capture="${p.id}" class="rounded-xl bg-[#0F2540] text-white py-2.5 px-3 text-xs font-extrabold hover:bg-[#1B3B6F] active:scale-95 transition">
-                  📷 黒板付きで撮影する
-                </button>
-                <button data-quick-album="${p.id}" class="rounded-xl border border-slate-300 bg-white text-slate-800 py-2.5 px-3 text-xs font-extrabold hover:bg-slate-50 active:scale-95 transition">
-                  🖼 アルバムから一括追加
-                </button>
+                <button data-jump-capture="${p.id}" class="rounded-xl bg-[#0F2540] text-white py-2.5 px-3 text-xs font-extrabold active:scale-95 transition">📷 黒板付きで撮影</button>
+                <button data-quick-album="${p.id}" class="rounded-xl border border-slate-300 bg-white text-slate-800 py-2.5 px-3 text-xs font-extrabold active:scale-95 transition">🖼 アルバム一括追加</button>
               </div>
 
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex rounded-xl bg-slate-100 p-0.5 text-xs font-bold">
-                  <button data-room-photo-view="grid" class="rounded-lg px-2.5 py-1.5 ${ui.roomPhotoView === "grid" ? "bg-white text-[#0F2540] shadow-sm" : "text-slate-500"}">写真一覧</button>
-                  <button data-room-photo-view="folder" class="rounded-lg px-2.5 py-1.5 ${ui.roomPhotoView === "folder" ? "bg-white text-[#0F2540] shadow-sm" : "text-slate-500"}">工種フォルダ</button>
-                  <button data-room-photo-view="ledger" class="rounded-lg px-2.5 py-1.5 ${ui.roomPhotoView === "ledger" ? "bg-white text-[#0F2540] shadow-sm" : "text-slate-500"}">📋 写真台帳</button>
+                <div class="flex rounded-xl bg-slate-100 p-0.5 text-[11px] sm:text-xs font-bold overflow-x-auto no-scrollbar">
+                  <button data-room-photo-view="grid" class="shrink-0 rounded-lg px-2.5 py-1.5 ${ui.roomPhotoView === "grid" ? "bg-white text-[#0F2540] shadow-sm" : "text-slate-500"}">写真一覧</button>
+                  <button data-room-photo-view="folder" class="shrink-0 rounded-lg px-2.5 py-1.5 ${ui.roomPhotoView === "folder" ? "bg-white text-[#0F2540] shadow-sm" : "text-slate-500"}">工種フォルダ</button>
+                  <button data-room-photo-view="checklist" class="shrink-0 rounded-lg px-2.5 py-1.5 ${ui.roomPhotoView === "checklist" ? "bg-white text-[#0F2540] shadow-sm" : "text-slate-500"}">✅ 撮影リスト(${shotDone}/${shotList.length})</button>
+                  <button data-room-photo-view="ledger" class="shrink-0 rounded-lg px-2.5 py-1.5 ${ui.roomPhotoView === "ledger" ? "bg-white text-[#0F2540] shadow-sm" : "text-slate-500"}">📋 台帳PDF</button>
                 </div>
-                ${ui.roomPhotoView === "ledger"
-                  ? `<button onclick="window.print()" class="rounded-xl bg-emerald-700 text-white px-3.5 py-1.5 text-xs font-extrabold shadow-sm">🖨 A4台帳をPDF印刷</button>`
-                  : `
-                    <select id="room-trade-filter" class="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700">
-                      <option value="all">工種：すべて (${pPhotos.length})</option>
-                      ${Object.entries(tradeCounts).map(([t, cnt]) => `<option value="${esc(t)}" ${ui.photoTradeFilter === t ? "selected" : ""}>${esc(t)} (${cnt})</option>`).join("")}
-                    </select>
-                  `
-                }
               </div>
 
-              ${ui.roomPhotoView !== "folder" ? `
-                <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                  <button data-phase-filter="all" class="shrink-0 rounded-full px-3 py-1 text-xs font-bold ${ui.photoPhaseFilter === "all" ? "bg-[#0F2540] text-white" : "bg-slate-100 text-slate-600"}">すべて</button>
-                  ${PHOTO_PHASES.map((ph) => `
-                    <button data-phase-filter="${ph.id}" class="shrink-0 rounded-full px-3 py-1 text-xs font-bold ${ui.photoPhaseFilter === ph.id ? "bg-[#0F2540] text-white" : "bg-slate-100 text-slate-600"}">${ph.label}</button>
-                  `).join("")}
+              ${ui.roomPhotoView === "ledger" ? `
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                  <div class="flex items-center gap-2 text-xs font-bold">
+                    <label class="flex items-center gap-1 cursor-pointer"><input id="ledger-cover-chk" type="checkbox" ${ui.ledgerCover ? "checked" : ""} class="accent-[#0F2540]" /><span>表紙付き</span></label>
+                    <button data-ledger-per="3" class="px-2 py-1 rounded-lg border ${ui.ledgerPerPage === 3 ? "bg-[#0F2540] text-white border-[#0F2540]" : "bg-white text-slate-600"}">3枚/頁</button>
+                    <button data-ledger-per="2" class="px-2 py-1 rounded-lg border ${ui.ledgerPerPage === 2 ? "bg-[#0F2540] text-white border-[#0F2540]" : "bg-white text-slate-600"}">2枚/頁(大)</button>
+                  </div>
+                  <button onclick="window.print()" class="rounded-xl bg-emerald-700 text-white px-3.5 py-1.5 text-xs font-extrabold shadow-sm">🖨 A4写真台帳をPDF出力</button>
+                </div>
+              ` : ui.roomPhotoView === "grid" ? `
+                <div class="flex flex-wrap items-center gap-2">
+                  <select id="room-trade-filter" class="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700">
+                    <option value="all">工種：すべて (${pPhotos.length})</option>
+                    ${Object.entries(tradeCounts).map(([t, cnt]) => `<option value="${esc(t)}" ${ui.photoTradeFilter === t ? "selected" : ""}>${esc(t)} (${cnt})</option>`).join("")}
+                  </select>
+                  <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                    <button data-phase-filter="all" class="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${ui.photoPhaseFilter === "all" ? "bg-[#0F2540] text-white" : "bg-slate-100 text-slate-600"}">すべて</button>
+                    ${PHOTO_PHASES.map((ph) => `<button data-phase-filter="${ph.id}" class="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${ui.photoPhaseFilter === ph.id ? "bg-[#0F2540] text-white" : "bg-slate-100 text-slate-600"}">${ph.label}</button>`).join("")}
+                  </div>
                 </div>
               ` : ""}
             </div>
 
-            ${pPhotos.length === 0 ? `
-              <div class="rounded-2xl bg-white border border-dashed border-slate-300 p-10 text-center space-y-3">
-                <div class="text-sm font-bold text-slate-700">この現場の写真はまだありません</div>
-                <div class="text-xs text-slate-500">「黒板付きで撮影する」からiPhoneカメラでそのまま撮影できます。</div>
-                <button data-jump-capture="${p.id}" class="rounded-xl bg-[#0F2540] text-white px-4 py-2.5 text-xs font-bold">📷 撮影をはじめる</button>
-              </div>
-            ` : ui.roomPhotoView === "folder" ? `
-              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                ${Object.entries(tradeCounts).map(([trade, cnt]) => {
-                  const first = pPhotos.find((x) => x.trade === trade);
-                  return `
-                    <button data-select-folder="${esc(trade)}" class="text-left rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm hover:border-[#0F2540]/50 transition">
-                      <div class="aspect-[4/3] bg-slate-100 relative overflow-hidden">
-                        <img src="${first.img}" alt="${esc(trade)}" class="w-full h-full object-cover" />
-                        <span class="absolute bottom-1.5 right-1.5 rounded-md bg-black/75 text-white px-2 py-0.5 text-[11px] font-bold num">${cnt}枚</span>
+            ${ui.roomPhotoView === "checklist" ? renderShotChecklist(p)
+              : ui.roomPhotoView === "ledger" ? renderPhotoLedger(p, filtered)
+              : pPhotos.length === 0 ? `
+                <div class="rounded-2xl bg-white border border-dashed border-slate-300 p-10 text-center space-y-3">
+                  <div class="text-sm font-bold text-slate-700">この現場の写真はまだありません</div>
+                  <button data-jump-capture="${p.id}" class="rounded-xl bg-[#0F2540] text-white px-4 py-2.5 text-xs font-bold">📷 撮影をはじめる</button>
+                </div>
+              ` : ui.roomPhotoView === "folder" ? `
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  ${Object.entries(tradeCounts).map(([trade, cnt]) => {
+                    const first = pPhotos.find((x) => x.trade === trade);
+                    return `
+                      <button data-select-folder="${esc(trade)}" class="text-left rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm hover:border-[#0F2540]/50">
+                        <div class="aspect-[4/3] bg-slate-100 relative overflow-hidden">
+                          <img src="${first.img}" alt="${esc(trade)}" class="w-full h-full object-cover" />
+                          <span class="absolute bottom-1.5 right-1.5 rounded-md bg-black/75 text-white px-2 py-0.5 text-[11px] font-bold num">${cnt}枚</span>
+                        </div>
+                        <div class="p-2.5"><div class="text-xs font-extrabold text-slate-900 truncate">📁 ${esc(trade)}</div><div class="text-[10px] text-slate-500 mt-0.5 num">最新: ${(first.takenAt || "").slice(0, 10)}</div></div>
+                      </button>
+                    `;
+                  }).join("")}
+                </div>
+              ` : `
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  ${filtered.map((ph) => {
+                    const pm = getPhaseMeta(ph.phase);
+                    return `
+                      <article data-open-photo="${ph.id}" class="cursor-pointer rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm hover:border-[#0F2540]/50 active:scale-[0.99] transition">
+                        <div class="relative aspect-[4/3] bg-slate-100 overflow-hidden">
+                          <img src="${ph.img}" alt="${esc(ph.caption)}" class="w-full h-full object-cover" />
+                          <span class="absolute top-1.5 left-1.5 rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold ${pm.badge}">${pm.label}</span>
+                        </div>
+                        <div class="p-2.5 space-y-0.5">
+                          <div class="text-[10px] font-bold text-[#1B3B6F] truncate">${esc(ph.trade)} ${ph.location ? `・${esc(ph.location)}` : ""}</div>
+                          <div class="text-xs font-extrabold text-slate-900 truncate">${esc(ph.caption || "（無題）")}</div>
+                          <div class="num text-[10px] text-slate-400">${esc(ph.takenAt || "")}</div>
+                        </div>
+                      </article>
+                    `;
+                  }).join("")}
+                </div>
+              `}
+          </div>
+        `;
+      }
+
+      function renderShotChecklist(p) {
+        const list = p.shotList || [];
+        return `
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between px-1">
+              <div class="text-xs text-slate-600 font-semibold">各項目の「📷 撮る」を押すと黒板が自動入力されてカメラ起動します</div>
+              <button data-open-add-shot="${p.id}" class="shrink-0 rounded-lg bg-[#0F2540] text-white px-3 py-1.5 text-xs font-bold">＋ 項目追加</button>
+            </div>
+            <div class="space-y-2">
+              ${list.map((item) => {
+                const linked = item.donePhotoId ? photos.find((x) => x.id === item.donePhotoId) : null;
+                const pm = getPhaseMeta(item.phase);
+                return `
+                  <div class="rounded-2xl bg-white border ${linked ? "border-emerald-200 bg-emerald-50/20" : "border-slate-200"} p-3 flex items-center justify-between gap-2.5 shadow-sm">
+                    ${linked
+                      ? `<button data-open-photo="${linked.id}" class="w-16 h-12 rounded-lg overflow-hidden border border-emerald-300 shrink-0"><img src="${linked.img}" class="w-full h-full object-cover" /></button>`
+                      : `<div class="w-16 h-12 rounded-lg bg-slate-100 border border-dashed border-slate-300 shrink-0 flex items-center justify-center text-[10px] font-bold text-slate-400">未撮影</div>`
+                    }
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-[#0F2540]">${esc(item.trade)}</span>
+                        <span class="rounded border px-1.5 py-0.5 text-[10px] font-bold ${pm.badge}">${pm.label}</span>
+                        ${linked ? `<span class="text-[10px] font-extrabold text-emerald-700">✓ 撮影済</span>` : ""}
                       </div>
-                      <div class="p-2.5">
-                        <div class="text-xs font-extrabold text-slate-900 truncate">📁 ${esc(trade)}</div>
-                        <div class="text-[10px] text-slate-500 mt-0.5 num">最新: ${(first.takenAt || "").slice(0, 10)}</div>
-                      </div>
-                    </button>
-                  `;
-                }).join("")}
-              </div>
-            ` : ui.roomPhotoView === "ledger" ? renderPhotoLedger(p, filtered) : `
-              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                ${filtered.map((ph) => {
-                  const pm = getPhaseMeta(ph.phase);
-                  return `
-                    <article data-open-photo="${ph.id}" class="cursor-pointer rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm hover:border-[#0F2540]/50 transition active:scale-[0.99]">
-                      <div class="relative aspect-[4/3] bg-slate-100 overflow-hidden">
-                        <img src="${ph.img}" alt="${esc(ph.caption)}" class="w-full h-full object-cover" />
-                        <span class="absolute top-1.5 left-1.5 rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold ${pm.badge}">${pm.label}</span>
-                      </div>
-                      <div class="p-2.5 space-y-0.5">
-                        <div class="text-[10px] font-bold text-[#1B3B6F] truncate">${esc(ph.trade)} ${ph.location ? `・${esc(ph.location)}` : ""}</div>
-                        <div class="text-xs font-extrabold text-slate-900 truncate">${esc(ph.caption || "（タイトル未設定）")}</div>
-                        <div class="num text-[10px] text-slate-400">${esc(ph.takenAt || "")}</div>
-                      </div>
-                    </article>
-                  `;
-                }).join("")}
-              </div>
-            `}
+                      <div class="text-xs sm:text-sm font-extrabold text-slate-900 mt-0.5 truncate">${esc(item.caption)}</div>
+                      <div class="text-[11px] text-slate-500 truncate">箇所：${esc(item.location || "-")}</div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button data-shoot-item="${item.id}" data-pid="${p.id}" class="rounded-xl bg-[#0F2540] text-white px-3 py-2 text-xs font-extrabold active:scale-95 transition">📷 撮る</button>
+                      <button data-del-shot="${item.id}" data-pid="${p.id}" class="text-slate-400 hover:text-rose-600 px-1 text-xs font-bold">×</button>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
           </div>
         `;
       }
 
       function renderPhotoLedger(project, list) {
+        const imgMaxH = ui.ledgerPerPage === 2 ? "max-h-80" : "max-h-56";
         return `
-          <div class="rounded-2xl bg-white border border-slate-300 p-4 sm:p-6 space-y-4">
-            <div class="border-b-2 border-[#0F2540] pb-2.5 flex items-end justify-between gap-2">
-              <div>
-                <div class="text-[11px] font-bold text-slate-500">工 事 写 真 台 帳</div>
-                <h2 class="text-base sm:text-lg font-extrabold text-[#0F2540]">${project ? `${esc(project.code)} ${esc(project.name)}` : "全現場 工事写真台帳"}</h2>
-                ${project?.address ? `<div class="text-xs text-slate-600">工事場所：${esc(project.address)}</div>` : ""}
+          <div class="space-y-4">
+            ${ui.ledgerCover && project ? `
+              <div class="page-break rounded-2xl bg-white border-2 border-[#0F2540] p-8 sm:p-12 text-center space-y-6">
+                <div class="text-xs tracking-[0.35em] font-bold text-slate-500">CONSTRUCTION PHOTO LEDGER</div>
+                <div class="text-2xl sm:text-3xl font-extrabold tracking-widest text-[#0F2540] border-y-2 border-[#0F2540] py-4">工 事 写 真 台 帳</div>
+                <div class="space-y-2 text-left max-w-md mx-auto text-sm pt-2">
+                  <div class="flex border-b border-slate-200 py-2"><span class="w-24 text-slate-500 font-bold shrink-0">案件番号</span><span class="num font-extrabold">${esc(project.code)}</span></div>
+                  <div class="flex border-b border-slate-200 py-2"><span class="w-24 text-slate-500 font-bold shrink-0">工事名称</span><span class="font-extrabold">${esc(project.name)}</span></div>
+                  <div class="flex border-b border-slate-200 py-2"><span class="w-24 text-slate-500 font-bold shrink-0">工事場所</span><span class="font-semibold">${esc(project.address || "-")}</span></div>
+                  <div class="flex border-b border-slate-200 py-2"><span class="w-24 text-slate-500 font-bold shrink-0">発注者</span><span class="font-semibold">${esc(project.client?.company || "-")}</span></div>
+                  <div class="flex border-b border-slate-200 py-2"><span class="w-24 text-slate-500 font-bold shrink-0">工期</span><span class="num font-semibold">${fmtDateShort(project.startDate)} 〜 ${fmtDateShort(project.endDate)}</span></div>
+                  <div class="flex border-b border-slate-200 py-2"><span class="w-24 text-slate-500 font-bold shrink-0">写真枚数</span><span class="num font-bold">${list.length} 枚</span></div>
+                </div>
+                <div class="pt-6 text-base font-extrabold text-[#0F2540] tracking-wider">${esc(state.companyName || "CAMEL WORKS")}</div>
               </div>
-              <div class="text-right text-[11px] text-slate-500 num">
-                <div>出力日：${todayStr()}</div>
-                <div>計 ${list.length} 枚</div>
-              </div>
-            </div>
+            ` : ""}
 
-            ${list.length === 0 ? `<div class="text-center text-xs text-slate-400 py-8">対象の写真がありません</div>` : `
-              <div class="space-y-4">
-                ${list.map((ph, idx) => {
-                  const prj = project || state.projects.find((x) => x.id === ph.projectId);
-                  return `
-                    <div class="ledger-row grid grid-cols-1 sm:grid-cols-12 border border-slate-300 rounded-lg overflow-hidden">
-                      <div class="sm:col-span-7 bg-slate-100 flex items-center justify-center p-2 border-b sm:border-b-0 sm:border-r border-slate-300">
-                        <img src="${ph.img}" alt="${esc(ph.caption)}" class="max-h-60 w-auto object-contain rounded" />
-                      </div>
-                      <div class="sm:col-span-5 text-xs divide-y divide-slate-200 flex flex-col justify-between">
-                        <div class="px-3 py-2 bg-slate-50 font-extrabold text-[#0F2540] flex justify-between">
-                          <span>No.${idx + 1}</span>
-                          <span>${getPhaseMeta(ph.phase).label}</span>
-                        </div>
-                        <div class="px-3 py-1.5"><span class="text-slate-500">工事名：</span><span class="font-bold">${esc(prj?.name || "-")}</span></div>
-                        <div class="px-3 py-1.5"><span class="text-slate-500">工種：</span><span class="font-bold">${esc(ph.trade)}</span></div>
-                        <div class="px-3 py-1.5"><span class="text-slate-500">箇所：</span><span class="font-semibold">${esc(ph.location || "-")}</span></div>
-                        <div class="px-3 py-1.5"><span class="text-slate-500">内容：</span><span class="font-bold">${esc(ph.caption || "-")}</span></div>
-                        <div class="px-3 py-1.5"><span class="text-slate-500">撮影：</span><span class="num">${esc(ph.takenAt || "-")}</span>（${esc(ph.photographer || "-")}）</div>
-                        <div class="px-3 py-2 flex-1 bg-white"><div class="text-[10px] text-slate-400 font-bold">備考・コメント</div><div class="mt-0.5 whitespace-pre-wrap text-slate-800">${esc(ph.comment || "—")}</div></div>
-                      </div>
-                    </div>
-                  `;
-                }).join("")}
+            <div class="rounded-2xl bg-white border border-slate-300 p-4 sm:p-6 space-y-4 print-border-none">
+              <div class="border-b-2 border-[#0F2540] pb-2 flex items-end justify-between gap-2">
+                <div>
+                  <div class="text-[10px] font-bold text-slate-500">工事写真台帳 ｜ ${esc(state.companyName || "CAMEL WORKS")}</div>
+                  <h2 class="text-sm sm:text-base font-extrabold text-[#0F2540]">${project ? `${esc(project.code)} ${esc(project.name)}` : "全現場 工事写真台帳"}</h2>
+                </div>
+                <div class="text-right text-[11px] text-slate-500 num">出力：${todayStr()} ／ 計 ${list.length} 枚</div>
               </div>
-            `}
+
+              ${list.length === 0 ? `<div class="text-center text-xs text-slate-400 py-8">対象の写真がありません</div>` : `
+                <div class="space-y-4">
+                  ${list.map((ph, idx) => {
+                    const prj = project || state.projects.find((x) => x.id === ph.projectId);
+                    const needBreak = (idx + 1) % ui.ledgerPerPage === 0 && idx < list.length - 1;
+                    return `
+                      <div class="ledger-row ${needBreak ? "page-break" : ""} grid grid-cols-1 sm:grid-cols-12 border border-slate-400 rounded-md overflow-hidden">
+                        <div class="sm:col-span-7 bg-slate-50 flex items-center justify-center p-2 border-b sm:border-b-0 sm:border-r border-slate-400">
+                          <img src="${ph.img}" alt="${esc(ph.caption)}" class="${imgMaxH} w-auto object-contain" />
+                        </div>
+                        <div class="sm:col-span-5 text-xs divide-y divide-slate-200 flex flex-col">
+                          <div class="px-3 py-1.5 bg-slate-100 font-extrabold text-[#0F2540] flex justify-between">
+                            <span>No.${idx + 1}</span><span>${getPhaseMeta(ph.phase).label}</span>
+                          </div>
+                          <div class="px-3 py-1.5"><span class="text-slate-500">工種：</span><span class="font-bold">${esc(ph.trade)}</span></div>
+                          <div class="px-3 py-1.5"><span class="text-slate-500">箇所：</span><span class="font-semibold">${esc(ph.location || "-")}</span></div>
+                          <div class="px-3 py-1.5"><span class="text-slate-500">内容：</span><span class="font-bold">${esc(ph.caption || "-")}</span></div>
+                          <div class="px-3 py-1.5"><span class="text-slate-500">撮影：</span><span class="num">${esc(ph.takenAt || "-")}</span>（${esc(ph.photographer || "-")}）</div>
+                          <div class="px-3 py-2 flex-1 bg-white"><div class="text-[10px] text-slate-400 font-bold">備考</div><div class="mt-0.5 whitespace-pre-wrap text-slate-800">${esc(ph.comment || "—")}</div></div>
+                        </div>
+                      </div>
+                    `;
+                  }).join("")}
+                </div>
+              `}
+            </div>
           </div>
         `;
       }
 
       function renderContactCard(badge, personObj, extraAction = "") {
-        const tel = cleanTel(personObj?.phone);
-        const email = personObj?.email || "";
+        const tel = cleanTel(personObj?.phone), email = personObj?.email || "";
         return `
           <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-2">
             <div class="flex items-center justify-between gap-2">
               <span class="rounded-md bg-[#0F2540]/10 text-[#0F2540] px-2 py-0.5 text-[11px] font-extrabold">${esc(badge)}</span>
               ${extraAction}
             </div>
-            <div>
-              <div class="text-sm font-extrabold text-slate-900">${esc(personObj?.company || "未設定")}</div>
-              <div class="text-xs text-slate-600 mt-0.5">担当者：${esc(personObj?.person || "未設定")}</div>
-            </div>
+            <div><div class="text-sm font-extrabold text-slate-900">${esc(personObj?.company || "未設定")}</div><div class="text-xs text-slate-600 mt-0.5">担当者：${esc(personObj?.person || "未設定")}</div></div>
             <div class="flex flex-wrap gap-2 pt-1">
-              ${tel ? `<a href="tel:${tel}" class="flex-1 min-w-[130px] text-center rounded-xl bg-emerald-600 text-white py-2.5 px-3 text-xs font-bold hover:bg-emerald-700">☎ ${esc(personObj.phone)}</a>` : `<span class="text-xs text-slate-400">電話番号未登録</span>`}
+              ${tel ? `<a href="tel:${tel}" class="flex-1 min-w-[130px] text-center rounded-xl bg-emerald-600 text-white py-2.5 px-3 text-xs font-bold">☎ ${esc(personObj.phone)}</a>` : `<span class="text-xs text-slate-400">電話番号未登録</span>`}
               ${email ? `<a href="mailto:${esc(email)}" class="flex-1 min-w-[130px] text-center rounded-xl border border-slate-300 bg-white text-slate-800 py-2.5 px-3 text-xs font-bold">✉ メール</a>` : ""}
             </div>
           </div>
@@ -1283,7 +1204,6 @@
         const mapUrl = p.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address)}` : "";
         return `
           <div class="space-y-3">
-            <!-- Status & Progress -->
             <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
               <div class="flex items-center justify-between gap-2">
                 <div class="text-xs font-extrabold text-[#0F2540]">ステータス＆進捗</div>
@@ -1293,9 +1213,7 @@
                 </div>
               </div>
               <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                ${STATUS_LIST.map((s) => `
-                  <button data-set-status="${s.id}" data-pid="${p.id}" class="shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${p.status === s.id ? "bg-[#0F2540] text-white" : "bg-slate-100 text-slate-600"}">${s.label}</button>
-                `).join("")}
+                ${STATUS_LIST.map((s) => `<button data-set-status="${s.id}" data-pid="${p.id}" class="shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${p.status === s.id ? "bg-[#0F2540] text-white" : "bg-slate-100 text-slate-600"}">${s.label}</button>`).join("")}
               </div>
               <div class="rounded-xl bg-slate-50 p-3 space-y-1">
                 <div class="flex justify-between text-xs"><span class="font-bold text-slate-700">進捗率</span><span id="progress-label" class="num font-extrabold text-[#0F2540]">${Number(p.progress) || 0}%</span></div>
@@ -1303,7 +1221,6 @@
               </div>
             </div>
 
-            <!-- Amount & Basic Info -->
             <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
               <div class="grid grid-cols-3 gap-2 text-center">
                 <div class="rounded-xl bg-slate-50 p-2.5"><div class="text-[10px] text-slate-500">税抜契約額</div><div class="num text-xs sm:text-sm font-extrabold mt-0.5">${fmtYen(net, false)}</div></div>
@@ -1317,21 +1234,15 @@
                 <div class="py-2 flex justify-between gap-2"><dt class="text-slate-500">担当監督</dt><dd class="font-bold">${esc(p.manager || "-")}</dd></div>
                 <div class="py-2 space-y-2">
                   <div class="flex justify-between gap-2"><dt class="text-slate-500 shrink-0">住所</dt><dd class="font-bold text-right">${esc(p.address || "-")}</dd></div>
-                  ${p.address ? `
-                    <div class="flex gap-2">
-                      <a href="${mapUrl}" target="_blank" rel="noopener" class="flex-1 text-center rounded-xl bg-[#0F2540] text-white py-2 text-xs font-bold">📍 Googleマップ経路</a>
-                      <button data-copy-text="${esc(p.address)}" class="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">コピー</button>
-                    </div>
-                  ` : ""}
+                  ${p.address ? `<div class="flex gap-2"><a href="${mapUrl}" target="_blank" rel="noopener" class="flex-1 text-center rounded-xl bg-[#0F2540] text-white py-2 text-xs font-bold">📍 Googleマップ経路</a><button data-copy-text="${esc(p.address)}" class="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">コピー</button></div>` : ""}
                 </div>
               </dl>
             </div>
 
-            <!-- Stakeholders -->
             ${renderContactCard("発注者（施主）", p.client)}
             ${renderContactCard("設計者・監理者", p.designer)}
             ${(p.contacts || []).map((c) => renderContactCard(c.role || "その他関係者", c, `<button data-del-contact="${c.id}" data-pid="${p.id}" class="text-[11px] font-bold text-rose-600">削除</button>`)).join("")}
-            <button data-open-add-contact="${p.id}" class="w-full rounded-2xl border-2 border-dashed border-slate-300 bg-white py-3 text-xs font-extrabold text-[#0F2540]">＋ 関係者を追加（管理会社・ビルオーナー等）</button>
+            <button data-open-add-contact="${p.id}" class="w-full rounded-2xl border-2 border-dashed border-slate-300 bg-white py-3 text-xs font-extrabold text-[#0F2540]">＋ 関係者を追加</button>
           </div>
         `;
       }
@@ -1361,7 +1272,6 @@
                       <div class="flex items-center justify-between pt-1.5 border-t border-slate-100 text-[11px]">
                         <div class="flex items-center gap-2">
                           ${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener" class="rounded-lg bg-sky-50 text-sky-800 px-2 py-1 font-bold">🔗 リンク</a>` : ""}
-                          ${d.attachment ? `<button data-preview-doc="${d.id}" data-pid="${p.id}" class="rounded-lg bg-slate-100 text-[#0F2540] px-2 py-1 font-bold">📎 添付</button>` : ""}
                           <span class="text-slate-400">${esc(d.updatedAt || "")}</span>
                         </div>
                         <button data-del-doc="${d.id}" data-pid="${p.id}" class="text-rose-600 font-bold">削除</button>
@@ -1381,37 +1291,21 @@
         return `
           <div class="space-y-3">
             <form id="site-rules-form" data-pid="${p.id}" class="rounded-2xl bg-white border border-slate-200 p-4 space-y-2.5">
-              <div class="flex items-center justify-between">
-                <div class="text-xs font-extrabold text-[#0F2540]">現場基本ルール（固定ボード）</div>
-                <button type="submit" class="rounded-lg bg-[#0F2540] text-white px-3 py-1.5 text-xs font-bold">保存</button>
-              </div>
-              <label class="block space-y-1">
-                <span class="text-[11px] font-bold text-slate-600">🔑 鍵・キーボックス</span>
-                <input name="keyBox" value="${esc(rules.keyBox)}" placeholder="キーボックス番号・管理室ルール" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" />
-              </label>
-              <label class="block space-y-1">
-                <span class="text-[11px] font-bold text-slate-600">🚚 搬入ルート・駐車・作業時間</span>
-                <textarea name="parkingAccess" rows="2" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">${esc(rules.parkingAccess)}</textarea>
-              </label>
-              <label class="block space-y-1">
-                <span class="text-[11px] font-bold text-slate-600">🏘 近隣・管理組合の注意</span>
-                <textarea name="neighborNotes" rows="2" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">${esc(rules.neighborNotes)}</textarea>
-              </label>
+              <div class="flex items-center justify-between"><div class="text-xs font-extrabold text-[#0F2540]">現場基本ルール（固定ボード）</div><button type="submit" class="rounded-lg bg-[#0F2540] text-white px-3 py-1.5 text-xs font-bold">保存</button></div>
+              <label class="block space-y-1"><span class="text-[11px] font-bold text-slate-600">🔑 鍵・キーボックス</span><input name="keyBox" value="${esc(rules.keyBox)}" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" /></label>
+              <label class="block space-y-1"><span class="text-[11px] font-bold text-slate-600">🚚 搬入ルート・駐車・作業時間</span><textarea name="parkingAccess" rows="2" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">${esc(rules.parkingAccess)}</textarea></label>
+              <label class="block space-y-1"><span class="text-[11px] font-bold text-slate-600">🏘 近隣・管理組合の注意</span><textarea name="neighborNotes" rows="2" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">${esc(rules.neighborNotes)}</textarea></label>
             </form>
-
             <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
-              <div class="text-xs font-extrabold text-[#0F2540]">現場報告・メモタイムライン</div>
+              <div class="text-xs font-extrabold text-[#0F2540]">現場報告・メモ</div>
               <form id="quick-memo-form" data-pid="${p.id}" class="flex gap-2">
-                <input name="text" required placeholder="打合せ内容・気づきをサッと記録..." class="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" />
+                <input name="text" required placeholder="打合せ内容・連絡事項を記録..." class="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" />
                 <button type="submit" class="rounded-xl bg-[#0F2540] text-white px-4 py-2 text-xs font-bold">投稿</button>
               </form>
               <div class="divide-y divide-slate-100">
                 ${memos.map((m) => `
                   <div class="py-2.5 flex items-start justify-between gap-2">
-                    <div>
-                      <div class="num text-[10px] font-bold text-slate-400">${esc(m.date)}</div>
-                      <div class="text-xs sm:text-sm text-slate-800 mt-0.5 whitespace-pre-wrap">${esc(m.text)}</div>
-                    </div>
+                    <div><div class="num text-[10px] font-bold text-slate-400">${esc(m.date)}</div><div class="text-xs sm:text-sm text-slate-800 mt-0.5 whitespace-pre-wrap">${esc(m.text)}</div></div>
                     <button data-del-memo="${m.id}" data-pid="${p.id}" class="text-[11px] font-bold text-slate-400 hover:text-rose-600">削除</button>
                   </div>
                 `).join("") || `<div class="text-xs text-slate-400 text-center py-4">まだメモはありません</div>`}
@@ -1421,7 +1315,7 @@
         `;
       }
 
-      // --- 4. All-Sites Photos Gallery ---
+      // --- 4. All-Sites Photos ---
       function renderAllPhotosView() {
         const active = activeProjects();
         const activeIds = new Set(active.map((p) => p.id));
@@ -1430,7 +1324,6 @@
           .filter((ph) => ui.allPhotosProjectFilter === "all" || ph.projectId === ui.allPhotosProjectFilter)
           .filter((ph) => ui.photoPhaseFilter === "all" || ph.phase === ui.photoPhaseFilter)
           .sort((a, b) => (b.takenAt || b.createdAt || "").localeCompare(a.takenAt || a.createdAt || ""));
-
         const selectedProject = ui.allPhotosProjectFilter !== "all" ? active.find((p) => p.id === ui.allPhotosProjectFilter) : null;
 
         return `
@@ -1442,17 +1335,13 @@
                   ${active.map((p) => `<option value="${p.id}" ${ui.allPhotosProjectFilter === p.id ? "selected" : ""}>${esc(p.code)}｜${esc(p.name)}（${getProjectPhotos(p.id).length}枚）</option>`).join("")}
                 </select>
                 <div class="flex items-center gap-1.5">
-                  <button data-toggle-all-ledger="1" class="rounded-xl border border-[#0F2540] px-3 py-2 text-xs font-bold ${ui.allPhotosLedgerMode ? "bg-[#0F2540] text-white" : "bg-white text-[#0F2540]"}">
-                    ${ui.allPhotosLedgerMode ? "一覧表示へ" : "📋 台帳レイアウト"}
-                  </button>
-                  ${ui.allPhotosLedgerMode ? `<button onclick="window.print()" class="rounded-xl bg-emerald-700 text-white px-3 py-2 text-xs font-bold">🖨 PDF印刷</button>` : ""}
+                  <button data-toggle-all-ledger="1" class="rounded-xl border border-[#0F2540] px-3 py-2 text-xs font-bold ${ui.allPhotosLedgerMode ? "bg-[#0F2540] text-white" : "bg-white text-[#0F2540]"}">${ui.allPhotosLedgerMode ? "一覧表示" : "📋 台帳PDF"}</button>
+                  ${ui.allPhotosLedgerMode ? `<button onclick="window.print()" class="rounded-xl bg-emerald-700 text-white px-3 py-2 text-xs font-bold">🖨 印刷</button>` : ""}
                 </div>
               </div>
               <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 <button data-phase-filter="all" class="shrink-0 rounded-full px-3 py-1 text-xs font-bold ${ui.photoPhaseFilter === "all" ? "bg-[#0F2540] text-white" : "bg-slate-100 text-slate-600"}">すべて</button>
-                ${PHOTO_PHASES.map((ph) => `
-                  <button data-phase-filter="${ph.id}" class="shrink-0 rounded-full px-3 py-1 text-xs font-bold ${ui.photoPhaseFilter === ph.id ? "bg-[#0F2540] text-white" : "bg-slate-100 text-slate-600"}">${ph.label}</button>
-                `).join("")}
+                ${PHOTO_PHASES.map((ph) => `<button data-phase-filter="${ph.id}" class="shrink-0 rounded-full px-3 py-1 text-xs font-bold ${ui.photoPhaseFilter === ph.id ? "bg-[#0F2540] text-white" : "bg-slate-100 text-slate-600"}">${ph.label}</button>`).join("")}
               </div>
             </div>
 
@@ -1467,7 +1356,7 @@
                   const prj = state.projects.find((x) => x.id === ph.projectId);
                   const pm = getPhaseMeta(ph.phase);
                   return `
-                    <article data-open-photo="${ph.id}" class="cursor-pointer rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm hover:border-[#0F2540]/50 transition">
+                    <article data-open-photo="${ph.id}" class="cursor-pointer rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm hover:border-[#0F2540]/50">
                       <div class="relative aspect-[4/3] bg-slate-100 overflow-hidden">
                         <img src="${ph.img}" alt="${esc(ph.caption)}" class="w-full h-full object-cover" />
                         <span class="absolute top-1.5 left-1.5 rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold ${pm.badge}">${pm.label}</span>
@@ -1487,81 +1376,49 @@
         `;
       }
 
-      // --- 5. Tools Tab (Calendar / Cross-Site Docs / Settings) ---
+      // --- 5. Tools Tab ---
       function renderToolsView() {
         return `
           <div class="mx-auto max-w-5xl w-full px-3 sm:px-5 pt-3 pb-28 md:pb-12 space-y-3.5 animate-in">
             <div class="grid grid-cols-3 gap-1 rounded-xl bg-slate-200/80 p-1 max-w-md">
-              ${[
-                ["calendar", "工期一覧"],
-                ["docs", "書類チェック"],
-                ["settings", "データ・設定"]
-              ].map(([k, label]) => `
-                <button data-tools-sub="${k}" class="rounded-lg py-2 text-xs font-extrabold transition ${ui.toolsSubTab === k ? "bg-white text-[#0F2540] shadow-sm" : "text-slate-600"}">${label}</button>
+              ${[["calendar", "工期一覧"], ["docs", "書類チェック"], ["settings", "データ・設定"]].map(([k, label]) => `
+                <button data-tools-sub="${k}" class="rounded-lg py-2 text-xs font-extrabold ${ui.toolsSubTab === k ? "bg-white text-[#0F2540] shadow-sm" : "text-slate-600"}">${label}</button>
               `).join("")}
             </div>
-
-            ${ui.toolsSubTab === "calendar" ? renderCalendarSection()
-              : ui.toolsSubTab === "docs" ? renderDocsTrackerSection()
-              : renderSettingsSection()}
+            ${ui.toolsSubTab === "calendar" ? renderCalendarSection() : ui.toolsSubTab === "docs" ? renderDocsTrackerSection() : renderSettingsSection()}
           </div>
         `;
       }
 
       function renderCalendarSection() {
-        const list = activeProjects()
-          .filter((p) => p.status !== "lost" && p.startDate && p.endDate)
-          .sort((a, b) => a.startDate.localeCompare(b.startDate));
+        const list = activeProjects().filter((p) => p.status !== "lost" && p.startDate && p.endDate).sort((a, b) => a.startDate.localeCompare(b.startDate));
         if (list.length === 0) return `<div class="rounded-2xl bg-white p-8 text-center text-xs text-slate-500">工期が設定された案件がありません。</div>`;
-
-        const minDate = new Date(Math.min(...list.map((p) => parseDate(p.startDate).getTime())));
-        minDate.setDate(1);
-        const maxDate = new Date(Math.max(...list.map((p) => parseDate(p.endDate).getTime())));
-        maxDate.setMonth(maxDate.getMonth() + 1, 0);
+        const minDate = new Date(Math.min(...list.map((p) => parseDate(p.startDate).getTime()))); minDate.setDate(1);
+        const maxDate = new Date(Math.max(...list.map((p) => parseDate(p.endDate).getTime()))); maxDate.setMonth(maxDate.getMonth() + 1, 0);
         const totalMs = Math.max(86400000, maxDate.getTime() - minDate.getTime());
         const todayPct = ((parseDate(todayStr()).getTime() - minDate.getTime()) / totalMs) * 100;
-
         const months = [];
         const cur = new Date(minDate.getFullYear(), minDate.getMonth(), 1);
         while (cur <= maxDate) {
-          const mStart = cur.getTime();
-          const nextM = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
+          const mStart = cur.getTime(); const nextM = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
           months.push({ label: `${cur.getFullYear()}/${cur.getMonth() + 1}月`, widthPct: ((Math.min(nextM.getTime(), maxDate.getTime()) - mStart) / totalMs) * 100 });
           cur.setMonth(cur.getMonth() + 1);
         }
-
         return `
           <div class="rounded-2xl bg-white border border-slate-200 shadow-sm p-4 space-y-3">
-            <div class="flex items-center justify-between">
-              <div class="text-sm font-extrabold text-[#0F2540]">全現場 工期タイムライン</div>
-              <span class="text-[11px] font-bold text-rose-600">│ 赤線＝本日</span>
-            </div>
-            <div class="overflow-x-auto pb-2">
-              <div class="min-w-[520px] relative">
-                <div class="flex border-b border-slate-200 pb-1.5 text-[11px] font-bold text-slate-500">
-                  ${months.map((m) => `<div style="width:${m.widthPct}%" class="border-l border-slate-200 pl-1.5 truncate">${m.label}</div>`).join("")}
-                </div>
-                <div class="relative mt-2 space-y-2.5">
-                  ${todayPct >= 0 && todayPct <= 100 ? `<div class="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-rose-500/80 z-10" style="left:${todayPct}%"></div>` : ""}
-                  ${list.map((p) => {
-                    const st = getStatusMeta(p.status);
-                    const leftPct = Math.max(0, ((parseDate(p.startDate).getTime() - minDate.getTime()) / totalMs) * 100);
-                    const widthPct = Math.max(5, ((parseDate(p.endDate).getTime() - parseDate(p.startDate).getTime()) / totalMs) * 100);
-                    return `
-                      <div data-open-room="${p.id}" class="cursor-pointer">
-                        <div class="flex justify-between text-xs mb-1">
-                          <span class="font-bold text-slate-800 truncate pr-2">${esc(p.code)} ${esc(p.name)}</span>
-                          <span class="num text-[11px] text-slate-500 shrink-0">${fmtDateShort(p.startDate)}〜${fmtDateShort(p.endDate)}</span>
-                        </div>
-                        <div class="relative h-6 rounded-lg bg-slate-100 overflow-hidden">
-                          <div class="absolute top-0.5 bottom-0.5 rounded-md px-2 flex items-center text-[10px] font-bold text-white truncate" style="left:${leftPct}%; width:${widthPct}%; background:${st.bar};">${st.label} ${Number(p.progress) || 0}%</div>
-                        </div>
-                      </div>
-                    `;
-                  }).join("")}
-                </div>
+            <div class="flex items-center justify-between"><div class="text-sm font-extrabold text-[#0F2540]">全現場 工期タイムライン</div><span class="text-[11px] font-bold text-rose-600">│ 赤線＝本日</span></div>
+            <div class="overflow-x-auto pb-2"><div class="min-w-[520px] relative">
+              <div class="flex border-b border-slate-200 pb-1.5 text-[11px] font-bold text-slate-500">${months.map((m) => `<div style="width:${m.widthPct}%" class="border-l border-slate-200 pl-1.5 truncate">${m.label}</div>`).join("")}</div>
+              <div class="relative mt-2 space-y-2.5">
+                ${todayPct >= 0 && todayPct <= 100 ? `<div class="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-rose-500/80 z-10" style="left:${todayPct}%"></div>` : ""}
+                ${list.map((p) => {
+                  const st = getStatusMeta(p.status);
+                  const leftPct = Math.max(0, ((parseDate(p.startDate).getTime() - minDate.getTime()) / totalMs) * 100);
+                  const widthPct = Math.max(5, ((parseDate(p.endDate).getTime() - parseDate(p.startDate).getTime()) / totalMs) * 100);
+                  return `<div data-open-room="${p.id}" class="cursor-pointer"><div class="flex justify-between text-xs mb-1"><span class="font-bold text-slate-800 truncate pr-2">${esc(p.code)} ${esc(p.name)}</span><span class="num text-[11px] text-slate-500 shrink-0">${fmtDateShort(p.startDate)}〜${fmtDateShort(p.endDate)}</span></div><div class="relative h-6 rounded-lg bg-slate-100 overflow-hidden"><div class="absolute top-0.5 bottom-0.5 rounded-md px-2 flex items-center text-[10px] font-bold text-white truncate" style="left:${leftPct}%; width:${widthPct}%; background:${st.bar};">${st.label} ${Number(p.progress) || 0}%</div></div></div>`;
+                }).join("")}
               </div>
-            </div>
+            </div></div>
           </div>
         `;
       }
@@ -1588,15 +1445,7 @@
               <div class="space-y-2">
                 ${rows.map(({ project: p, doc: d }) => {
                   const ds = getDocStatusMeta(d.status);
-                  return `
-                    <div class="rounded-2xl bg-white border border-slate-200 p-3.5 flex items-center justify-between gap-2">
-                      <button data-open-room-docs="${p.id}" class="text-left min-w-0 flex-1">
-                        <div class="text-[11px] font-bold text-slate-500 truncate">${esc(p.code)}｜${esc(p.name)}</div>
-                        <div class="text-xs font-extrabold text-slate-900 mt-0.5">[${esc(d.category)}] ${esc(d.title)}</div>
-                      </button>
-                      <button data-cycle-doc="${d.id}" data-pid="${p.id}" class="shrink-0 rounded-full border px-3 py-1 text-xs font-extrabold ${ds.cls}">${ds.label}</button>
-                    </div>
-                  `;
+                  return `<div class="rounded-2xl bg-white border border-slate-200 p-3.5 flex items-center justify-between gap-2"><button data-open-room-docs="${p.id}" class="text-left min-w-0 flex-1"><div class="text-[11px] font-bold text-slate-500 truncate">${esc(p.code)}｜${esc(p.name)}</div><div class="text-xs font-extrabold text-slate-900 mt-0.5">[${esc(d.category)}] ${esc(d.title)}</div></button><button data-cycle-doc="${d.id}" data-pid="${p.id}" class="shrink-0 rounded-full border px-3 py-1 text-xs font-extrabold ${ds.cls}">${ds.label}</button></div>`;
                 }).join("")}
               </div>
             `}
@@ -1608,26 +1457,25 @@
         const trash = trashedProjects();
         return `
           <div class="space-y-3.5 max-w-3xl">
+            <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-2.5">
+              <div class="text-sm font-extrabold text-[#0F2540]">自社名（台帳表紙・黒板印字用）</div>
+              <form id="company-name-form" class="flex gap-2">
+                <input name="companyName" value="${esc(state.companyName || "CAMEL WORKS")}" class="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold" />
+                <button type="submit" class="rounded-xl bg-[#0F2540] text-white px-4 py-2 text-xs font-bold">保存</button>
+              </form>
+            </div>
+
             <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
-              <div>
-                <h3 class="text-sm font-extrabold text-[#0F2540]">データの出力・バックアップ</h3>
-                <p class="text-xs text-slate-500 mt-0.5">案件情報と工事写真（大容量IndexedDB保存）はすべてこの端末に自動保存されています。</p>
-              </div>
+              <div><h3 class="text-sm font-extrabold text-[#0F2540]">データの出力・バックアップ</h3><p class="text-xs text-slate-500 mt-0.5">写真データは大容量IndexedDBに自動保存されています。</p></div>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button data-export-csv="1" class="rounded-xl bg-[#0F2540] text-white py-2.5 px-3 text-xs font-bold">📊 案件Excel CSV出力</button>
                 <button data-export-json="1" class="rounded-xl border border-slate-300 bg-white text-slate-800 py-2.5 px-3 text-xs font-bold">💾 案件JSON保存</button>
-                <label class="cursor-pointer text-center rounded-xl border border-slate-300 bg-white text-slate-800 py-2.5 px-3 text-xs font-bold">
-                  📂 案件JSON読込
-                  <input id="import-json-input" type="file" accept=".json,application/json" class="hidden" />
-                </label>
+                <label class="cursor-pointer text-center rounded-xl border border-slate-300 bg-white text-slate-800 py-2.5 px-3 text-xs font-bold">📂 案件JSON読込<input id="import-json-input" type="file" accept=".json,application/json" class="hidden" /></label>
               </div>
             </div>
 
             <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
-              <div>
-                <h3 class="text-sm font-extrabold text-[#0F2540]">本番利用の開始・リセット</h3>
-                <p class="text-xs text-slate-500 mt-0.5">サンプル案件＆サンプル写真を消して、ご自身の現場だけで始められます。</p>
-              </div>
+              <div><h3 class="text-sm font-extrabold text-[#0F2540]">本番利用の開始・リセット</h3><p class="text-xs text-slate-500 mt-0.5">サンプルを消してご自身の現場だけで始められます。</p></div>
               <div class="flex flex-wrap gap-2">
                 <button data-clear-all="1" class="rounded-xl border border-rose-300 bg-rose-50 text-rose-700 px-3.5 py-2 text-xs font-bold">🗑 サンプルを消して空から始める</button>
                 <button data-restore-sample="1" class="rounded-xl border border-slate-300 bg-white text-slate-700 px-3.5 py-2 text-xs font-bold">↺ サンプル案件＆写真を入れ直す</button>
@@ -1635,47 +1483,148 @@
             </div>
 
             <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-2.5">
-              <div class="flex justify-between text-sm font-extrabold text-[#0F2540]"><span>ゴミ箱（削除した案件）</span><span>${trash.length}件</span></div>
-              ${trash.length === 0 ? `<div class="text-xs text-slate-400">ゴミ箱は空です。</div>` : `
-                <div class="divide-y divide-slate-100">
-                  ${trash.map((p) => `
-                    <div class="py-2 flex items-center justify-between gap-2">
-                      <div class="min-w-0"><div class="num text-[11px] text-slate-500">${esc(p.code)}</div><div class="text-xs font-bold truncate">${esc(p.name)}</div></div>
-                      <div class="flex gap-1.5 shrink-0">
-                        <button data-restore-project="${p.id}" class="rounded-lg bg-emerald-600 text-white px-2.5 py-1 text-xs font-bold">復元</button>
-                        <button data-purge-project="${p.id}" class="rounded-lg bg-rose-50 text-rose-700 px-2.5 py-1 text-xs font-bold">完全削除</button>
-                      </div>
-                    </div>
-                  `).join("")}
-                </div>
-              `}
+              <div class="flex justify-between text-sm font-extrabold text-[#0F2540]"><span>ゴミ箱</span><span>${trash.length}件</span></div>
+              ${trash.length === 0 ? `<div class="text-xs text-slate-400">ゴミ箱は空です。</div>` : `<div class="divide-y divide-slate-100">${trash.map((p) => `<div class="py-2 flex items-center justify-between gap-2"><div class="min-w-0"><div class="num text-[11px] text-slate-500">${esc(p.code)}</div><div class="text-xs font-bold truncate">${esc(p.name)}</div></div><div class="flex gap-1.5 shrink-0"><button data-restore-project="${p.id}" class="rounded-lg bg-emerald-600 text-white px-2.5 py-1 text-xs font-bold">復元</button><button data-purge-project="${p.id}" class="rounded-lg bg-rose-50 text-rose-700 px-2.5 py-1 text-xs font-bold">完全削除</button></div></div>`).join("")}</div>`}
             </div>
           </div>
         `;
       }
 
-      // --- Modals ---
+      // --- Modals (Photo Detail + Blackboard Re-Render + Finger Red-Pen Markup) ---
       function openModal(html) {
         const root = document.getElementById("modal-root");
         root.innerHTML = `
-          <div id="modal-backdrop" class="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
-            <div class="animate-in bg-white w-full sm:max-w-xl max-h-[92vh] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-              ${html}
-            </div>
+          <div id="modal-backdrop" class="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div class="animate-in bg-white w-full sm:max-w-xl max-h-[94vh] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden">${html}</div>
           </div>
         `;
-        document.getElementById("modal-backdrop").addEventListener("click", (e) => {
-          if (e.target.id === "modal-backdrop") closeModal();
-        });
+        document.getElementById("modal-backdrop").addEventListener("click", (e) => { if (e.target.id === "modal-backdrop") closeModal(); });
         root.querySelectorAll("[data-close-modal]").forEach((btn) => btn.addEventListener("click", closeModal));
       }
-
       function closeModal() { document.getElementById("modal-root").innerHTML = ""; }
+
+      function openPhotoMarkupModal(ph) {
+        const prj = state.projects.find((x) => x.id === ph.projectId);
+        const baseSrc = ph.rawImg || ph.img;
+        openModal(`
+          <div class="px-4 py-3 bg-[#0F2540] text-white flex items-center justify-between gap-2">
+            <div class="font-extrabold text-xs sm:text-sm">🖊 写真へ指で書き込み（是正・指示マーク）</div>
+            <button data-close-modal="1" class="rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold">キャンセル</button>
+          </div>
+          <div class="p-3 space-y-2.5 overflow-y-auto">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                ${[["#EF4444","赤"],["#FACC15","黄"],["#3B82F6","青"],["#FFFFFF","白"]].map(([col, lbl], i) => `
+                  <button data-pen-color="${col}" class="pen-col-btn px-2.5 py-1 rounded-full text-xs font-bold border ${i === 0 ? "ring-2 ring-[#0F2540] border-[#0F2540]" : "border-slate-300"}" style="background:${col}; color:${col === "#FFFFFF" || col === "#FACC15" ? "#0F172A" : "#fff"}">${lbl}</button>
+                `).join("")}
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button id="markup-undo" class="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-bold">1手戻す</button>
+                <button id="markup-clear" class="rounded-lg border border-rose-200 bg-rose-50 text-rose-700 px-2.5 py-1 text-xs font-bold">全消去</button>
+              </div>
+            </div>
+
+            <div class="rounded-xl bg-slate-900 overflow-hidden flex items-center justify-center">
+              <canvas id="markup-canvas" class="max-w-full max-h-[55vh] touch-none cursor-crosshair"></canvas>
+            </div>
+
+            <div class="flex gap-2 pb-3 sm:pb-0">
+              <button type="button" id="markup-back" class="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold">戻る</button>
+              <button type="button" id="markup-save" class="flex-[2] rounded-xl bg-[#0F2540] text-white py-2.5 text-xs font-extrabold">書き込みを反映して保存</button>
+            </div>
+          </div>
+        `);
+
+        const canvas = document.getElementById("markup-canvas");
+        const ctx = canvas.getContext("2d");
+        let penColor = "#EF4444";
+        let strokes = [];
+        let currentStroke = null;
+        const baseImg = new Image();
+
+        function redraw() {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(baseImg, 0, 0, canvas.width, canvas.height);
+          const scaleW = Math.max(4, Math.round(canvas.width * 0.008));
+          for (const st of strokes) {
+            if (st.pts.length < 2) continue;
+            ctx.beginPath();
+            ctx.strokeStyle = st.color;
+            ctx.lineWidth = scaleW;
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            ctx.moveTo(st.pts[0].x, st.pts[0].y);
+            for (let i = 1; i < st.pts.length; i++) ctx.lineTo(st.pts[i].x, st.pts[i].y);
+            ctx.stroke();
+          }
+        }
+
+        baseImg.onload = () => {
+          canvas.width = baseImg.width;
+          canvas.height = baseImg.height;
+          redraw();
+        };
+        baseImg.src = baseSrc;
+
+        const getPt = (e) => {
+          const rect = canvas.getBoundingClientRect();
+          return {
+            x: ((e.clientX - rect.left) / rect.width) * canvas.width,
+            y: ((e.clientY - rect.top) / rect.height) * canvas.height
+          };
+        };
+
+        canvas.addEventListener("pointerdown", (e) => {
+          e.preventDefault();
+          canvas.setPointerCapture(e.pointerId);
+          currentStroke = { color: penColor, pts: [getPt(e)] };
+          strokes.push(currentStroke);
+        });
+        canvas.addEventListener("pointermove", (e) => {
+          if (!currentStroke) return;
+          e.preventDefault();
+          currentStroke.pts.push(getPt(e));
+          redraw();
+        });
+        canvas.addEventListener("pointerup", () => { currentStroke = null; });
+        canvas.addEventListener("pointercancel", () => { currentStroke = null; });
+
+        document.querySelectorAll(".pen-col-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            penColor = btn.dataset.penColor;
+            document.querySelectorAll(".pen-col-btn").forEach((b) => b.classList.remove("ring-2", "ring-[#0F2540]"));
+            btn.classList.add("ring-2", "ring-[#0F2540]");
+          });
+        });
+        document.getElementById("markup-undo").addEventListener("click", () => { strokes.pop(); redraw(); });
+        document.getElementById("markup-clear").addEventListener("click", () => { strokes = []; redraw(); });
+        document.getElementById("markup-back").addEventListener("click", () => openPhotoDetailModal(ph.id));
+
+        document.getElementById("markup-save").addEventListener("click", async () => {
+          redraw();
+          const newRaw = canvas.toDataURL("image/jpeg", 0.84);
+          ph.rawImg = newRaw;
+          ph.img = await composePhotoFromRaw(newRaw, {
+            hasBlackboard: !!ph.hasBlackboard,
+            bbStyle: ph.bbStyle || "green",
+            bbPos: ph.bbPos || "bl",
+            projectName: prj?.name || "",
+            trade: ph.trade, phase: ph.phase, location: ph.location,
+            caption: ph.caption, takenAt: ph.takenAt, photographer: ph.photographer
+          });
+          await PhotoDB.put(ph);
+          toast("赤ペン書き込みを保存しました");
+          openPhotoDetailModal(ph.id);
+          render();
+        });
+      }
 
       function openPhotoDetailModal(photoId) {
         const ph = photos.find((x) => x.id === photoId);
         if (!ph) return;
         const prj = state.projects.find((x) => x.id === ph.projectId);
+        const canReRender = !!ph.rawImg;
+
         openModal(`
           <div class="px-4 py-3 bg-[#0F2540] text-white flex items-center justify-between gap-2">
             <div class="min-w-0">
@@ -1685,49 +1634,74 @@
             <button data-close-modal="1" class="rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold shrink-0">閉じる</button>
           </div>
           <div class="overflow-y-auto p-4 space-y-3">
-            <div class="rounded-xl bg-slate-900 overflow-hidden flex items-center justify-center">
-              <img src="${ph.img}" alt="${esc(ph.caption)}" class="max-h-[46vh] w-auto object-contain" />
+            <div class="relative rounded-xl bg-slate-900 overflow-hidden flex items-center justify-center">
+              <img id="detail-photo-img" src="${ph.img}" alt="${esc(ph.caption)}" class="max-h-[40vh] w-auto object-contain" />
             </div>
-            <form id="photo-edit-form" class="space-y-2.5">
-              <div class="grid grid-cols-2 gap-2">
-                <label class="block space-y-1">
-                  <span class="text-[11px] font-bold text-slate-600">工種</span>
-                  <select name="trade" class="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-bold">
-                    ${PHOTO_TRADES.map((t) => `<option value="${esc(t)}" ${ph.trade === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
-                  </select>
+
+            <div class="flex items-center gap-2">
+              <button id="btn-open-markup" class="flex-1 rounded-xl bg-rose-600 text-white py-2 px-3 text-xs font-extrabold active:scale-95 transition">🖊 赤ペンで丸囲み・書込</button>
+              <a id="btn-download-photo" href="${ph.img}" download="${esc((prj?.code || "CW") + "_" + ph.trade + ".jpg")}" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800">画像保存</a>
+              <button id="btn-delete-photo" class="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700">削除</button>
+            </div>
+
+            <form id="photo-edit-form" class="space-y-2.5 rounded-xl bg-slate-50 p-3 border border-slate-200">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-extrabold text-[#0F2540]">黒板・台帳情報の編集${canReRender ? "（保存で黒板を再合成）" : ""}</span>
+                <label class="flex items-center gap-1.5 text-xs font-bold cursor-pointer">
+                  <input name="hasBlackboard" type="checkbox" ${ph.hasBlackboard ? "checked" : ""} class="w-4 h-4 accent-[#0F2540]" />
+                  <span>黒板ON</span>
                 </label>
-                <label class="block space-y-1">
-                  <span class="text-[11px] font-bold text-slate-600">区分</span>
-                  <select name="phase" class="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-bold">
-                    ${PHOTO_PHASES.map((x) => `<option value="${x.id}" ${ph.phase === x.id ? "selected" : ""}>${x.label}</option>`).join("")}
-                  </select>
-                </label>
               </div>
               <div class="grid grid-cols-2 gap-2">
-                <input name="location" value="${esc(ph.location || "")}" placeholder="施工箇所" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <input name="caption" value="${esc(ph.caption || "")}" placeholder="タイトル" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <select name="bbStyle" class="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-bold">
+                  <option value="green" ${ph.bbStyle === "green" ? "selected" : ""}>黒板色：緑</option>
+                  <option value="navy" ${ph.bbStyle === "navy" ? "selected" : ""}>黒板色：紺</option>
+                  <option value="white" ${ph.bbStyle === "white" ? "selected" : ""}>黒板色：白</option>
+                </select>
+                <select name="bbPos" class="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-bold">
+                  <option value="bl" ${ph.bbPos === "bl" ? "selected" : ""}>位置：左下</option>
+                  <option value="br" ${ph.bbPos === "br" ? "selected" : ""}>位置：右下</option>
+                  <option value="tl" ${ph.bbPos === "tl" ? "selected" : ""}>位置：左上</option>
+                  <option value="tr" ${ph.bbPos === "tr" ? "selected" : ""}>位置：右上</option>
+                </select>
               </div>
-              <textarea name="comment" rows="2" placeholder="台帳コメント・是正メモなど" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">${esc(ph.comment || "")}</textarea>
-              <div class="flex flex-wrap gap-2 pt-1 pb-3 sm:pb-0">
-                <button type="submit" class="flex-1 rounded-xl bg-[#0F2540] text-white py-2.5 text-xs font-extrabold">内容を保存</button>
-                <a href="${ph.img}" download="${esc((prj?.code || "CW") + "_" + ph.trade + "_" + (ph.takenAt || "").replace(/[: ]/g, "-") + ".jpg")}" class="rounded-xl border border-slate-300 px-3.5 py-2.5 text-xs font-bold text-slate-800">保存</a>
-                <button type="button" id="btn-delete-photo" class="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-bold text-rose-700">削除</button>
+              <div class="grid grid-cols-2 gap-2">
+                <select name="trade" class="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-bold">${PHOTO_TRADES.map((t) => `<option value="${esc(t)}" ${ph.trade === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+                <select name="phase" class="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-bold">${PHOTO_PHASES.map((x) => `<option value="${x.id}" ${ph.phase === x.id ? "selected" : ""}>${x.label}</option>`).join("")}</select>
               </div>
+              <div class="grid grid-cols-2 gap-2">
+                <input name="location" value="${esc(ph.location || "")}" placeholder="施工箇所" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm" />
+                <input name="caption" value="${esc(ph.caption || "")}" placeholder="内容・タイトル" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm" />
+              </div>
+              <textarea name="comment" rows="2" placeholder="台帳コメント・是正指示など" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm">${esc(ph.comment || "")}</textarea>
+              <button type="submit" class="w-full rounded-xl bg-[#0F2540] text-white py-2.5 text-xs font-extrabold shadow-sm">変更を保存して黒板を更新</button>
             </form>
           </div>
         `);
 
+        document.getElementById("btn-open-markup").addEventListener("click", () => openPhotoMarkupModal(ph));
+
         document.getElementById("photo-edit-form").addEventListener("submit", async (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
+          ph.hasBlackboard = fd.get("hasBlackboard") === "on";
+          ph.bbStyle = String(fd.get("bbStyle") || "green");
+          ph.bbPos = String(fd.get("bbPos") || "bl");
           ph.trade = String(fd.get("trade") || ph.trade);
           ph.phase = String(fd.get("phase") || ph.phase);
           ph.location = String(fd.get("location") || "").trim();
           ph.caption = String(fd.get("caption") || "").trim();
           ph.comment = String(fd.get("comment") || "").trim();
+          if (ph.rawImg) {
+            ph.img = await composePhotoFromRaw(ph.rawImg, {
+              hasBlackboard: ph.hasBlackboard, bbStyle: ph.bbStyle, bbPos: ph.bbPos,
+              projectName: prj?.name || "", trade: ph.trade, phase: ph.phase,
+              location: ph.location, caption: ph.caption, takenAt: ph.takenAt, photographer: ph.photographer
+            });
+          }
           await PhotoDB.put(ph);
           closeModal();
-          toast("写真情報を更新しました");
+          toast("写真と黒板を更新しました");
           render();
         });
 
@@ -1741,6 +1715,35 @@
         });
       }
 
+      function openAddShotModal(pid) {
+        openModal(`
+          <div class="px-5 py-3.5 bg-[#0F2540] text-white flex justify-between"><span class="font-extrabold text-sm">撮影リストに項目を追加</span><button data-close-modal="1" class="rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold">閉じる</button></div>
+          <form id="shot-item-form" class="p-4 space-y-3">
+            <div class="grid grid-cols-2 gap-2">
+              <select name="trade" class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold">${PHOTO_TRADES.map((t) => `<option>${esc(t)}</option>`).join("")}</select>
+              <select name="phase" class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold">${PHOTO_PHASES.map((ph) => `<option value="${ph.id}">${ph.label}</option>`).join("")}</select>
+            </div>
+            <input name="location" required placeholder="施工箇所（例：厨房床・防水立上り）" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            <input name="caption" required placeholder="撮影内容（例：ウレタン防水膜厚確認）" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            <div class="flex gap-2 pt-1 pb-3 sm:pb-0">
+              <button type="button" data-close-modal="1" class="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold">キャンセル</button>
+              <button type="submit" class="flex-[2] rounded-xl bg-[#0F2540] text-white py-2.5 text-xs font-extrabold">リストへ追加</button>
+            </div>
+          </form>
+        `);
+        document.getElementById("shot-item-form").addEventListener("submit", (e) => {
+          e.preventDefault();
+          const p = state.projects.find((x) => x.id === pid); if (!p) return;
+          const fd = new FormData(e.target);
+          p.shotList = p.shotList || [];
+          p.shotList.push({
+            id: uid("shot"), trade: String(fd.get("trade") || "その他"), phase: String(fd.get("phase") || "during"),
+            location: String(fd.get("location") || "").trim(), caption: String(fd.get("caption") || "").trim(), donePhotoId: ""
+          });
+          saveProjectsState(); closeModal(); toast("撮影リストに追加しました"); render();
+        });
+      }
+
       function openProjectFormModal(existing = null) {
         const isEdit = !!existing;
         const p = existing || {
@@ -1750,44 +1753,21 @@
           client: { company: "", person: "", phone: "", email: "" },
           designer: { company: "", person: "", phone: "", email: "" }
         };
-
         openModal(`
-          <div class="px-5 py-3.5 bg-[#0F2540] text-white flex items-center justify-between">
-            <div class="font-extrabold text-sm">${isEdit ? "案件情報を編集" : "新規案件を登録"}</div>
-            <button data-close-modal="1" class="rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold">閉じる</button>
-          </div>
+          <div class="px-5 py-3.5 bg-[#0F2540] text-white flex items-center justify-between"><div class="font-extrabold text-sm">${isEdit ? "案件情報を編集" : "新規案件を登録"}</div><button data-close-modal="1" class="rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold">閉じる</button></div>
           <form id="project-form" class="p-4 overflow-y-auto space-y-3.5">
             <div class="grid grid-cols-2 gap-2.5">
-              <label class="block space-y-1">
-                <span class="text-xs font-bold text-slate-600">案件番号</span>
-                <input name="code" required value="${esc(p.code)}" class="num w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold" />
-              </label>
-              <label class="block space-y-1">
-                <span class="text-xs font-bold text-slate-600">ステータス</span>
-                <select name="status" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold">
-                  ${STATUS_LIST.map((s) => `<option value="${s.id}" ${p.status === s.id ? "selected" : ""}>${s.label}</option>`).join("")}
-                </select>
-              </label>
+              <label class="block space-y-1"><span class="text-xs font-bold text-slate-600">案件番号</span><input name="code" required value="${esc(p.code)}" class="num w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold" /></label>
+              <label class="block space-y-1"><span class="text-xs font-bold text-slate-600">ステータス</span><select name="status" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold">${STATUS_LIST.map((s) => `<option value="${s.id}" ${p.status === s.id ? "selected" : ""}>${s.label}</option>`).join("")}</select></label>
             </div>
-            <label class="block space-y-1">
-              <span class="text-xs font-bold text-slate-600">工事名称 *</span>
-              <input name="name" required value="${esc(p.name)}" placeholder="例：〇〇店 新築工事" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-            </label>
+            <label class="block space-y-1"><span class="text-xs font-bold text-slate-600">工事名称 *</span><input name="name" required value="${esc(p.name)}" placeholder="例：〇〇店 新築工事" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></label>
             <div class="grid grid-cols-2 gap-2.5">
-              <label class="block space-y-1">
-                <span class="text-xs font-bold text-slate-600">工事種別</span>
-                <select name="workType" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-                  ${WORK_TYPES.map((t) => `<option value="${esc(t)}" ${p.workType === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
-                </select>
-              </label>
-              <label class="block space-y-1">
-                <span class="text-xs font-bold text-slate-600">担当監督</span>
-                <input name="manager" value="${esc(p.manager)}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-              </label>
+              <label class="block space-y-1"><span class="text-xs font-bold text-slate-600">工事種別</span><select name="workType" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">${WORK_TYPES.map((t) => `<option value="${esc(t)}" ${p.workType === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+              <label class="block space-y-1"><span class="text-xs font-bold text-slate-600">担当監督</span><input name="manager" value="${esc(p.manager)}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></label>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <input name="address" value="${esc(p.address)}" placeholder="工事住所" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-              <input name="scale" value="${esc(p.scale || "")}" placeholder="構造・規模（例：S造 1F 200㎡）" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              <input name="scale" value="${esc(p.scale || "")}" placeholder="構造・規模" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
             </div>
             <div class="grid grid-cols-2 gap-2.5">
               <label class="block space-y-1"><span class="text-xs font-bold text-slate-600">着工日</span><input name="startDate" type="date" value="${esc(p.startDate || "")}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" /></label>
@@ -1822,63 +1802,38 @@
             </div>
           </form>
         `);
-
-        const amt = document.getElementById("amount-input");
-        const prev = document.getElementById("tax-preview");
+        const amt = document.getElementById("amount-input"), prev = document.getElementById("tax-preview");
         amt.addEventListener("input", () => { prev.textContent = `税込換算(10%)：${fmtYen(Number(amt.value) || 0, true)}`; });
-
         document.getElementById("project-form").addEventListener("submit", (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
           const workType = String(fd.get("workType") || "その他");
           const payload = {
             code: String(fd.get("code") || "").trim() || nextProjectCode(),
-            name: String(fd.get("name") || "").trim(),
-            workType, status: String(fd.get("status") || "in_progress"),
-            address: String(fd.get("address") || "").trim(),
-            scale: String(fd.get("scale") || "").trim(),
-            manager: String(fd.get("manager") || "").trim(),
-            startDate: String(fd.get("startDate") || ""),
-            endDate: String(fd.get("endDate") || ""),
-            contractAmount: Math.max(0, Number(fd.get("contractAmount")) || 0),
+            name: String(fd.get("name") || "").trim(), workType, status: String(fd.get("status") || "in_progress"),
+            address: String(fd.get("address") || "").trim(), scale: String(fd.get("scale") || "").trim(),
+            manager: String(fd.get("manager") || "").trim(), startDate: String(fd.get("startDate") || ""),
+            endDate: String(fd.get("endDate") || ""), contractAmount: Math.max(0, Number(fd.get("contractAmount")) || 0),
             changeAmountNote: String(fd.get("changeAmountNote") || "").trim(),
-            client: {
-              company: String(fd.get("clientCompany") || "").trim(),
-              person: String(fd.get("clientPerson") || "").trim(),
-              phone: String(fd.get("clientPhone") || "").trim(),
-              email: String(fd.get("clientEmail") || "").trim()
-            },
-            designer: {
-              company: String(fd.get("designerCompany") || "").trim(),
-              person: String(fd.get("designerPerson") || "").trim(),
-              phone: String(fd.get("designerPhone") || "").trim(),
-              email: String(fd.get("designerEmail") || "").trim()
-            },
+            client: { company: String(fd.get("clientCompany") || "").trim(), person: String(fd.get("clientPerson") || "").trim(), phone: String(fd.get("clientPhone") || "").trim(), email: String(fd.get("clientEmail") || "").trim() },
+            designer: { company: String(fd.get("designerCompany") || "").trim(), person: String(fd.get("designerPerson") || "").trim(), phone: String(fd.get("designerPhone") || "").trim(), email: String(fd.get("designerEmail") || "").trim() },
             updatedAt: new Date().toISOString()
           };
           if (isEdit) {
-            Object.assign(existing, payload);
-            saveProjectsState();
-            closeModal();
-            toast(`案件 ${existing.code} を更新しました`);
-            render();
+            Object.assign(existing, payload); saveProjectsState(); closeModal(); toast(`案件 ${existing.code} を更新しました`); render();
           } else {
             const tmpl = DEFAULT_DOC_TEMPLATES[workType] || DEFAULT_DOC_TEMPLATES["店舗改修"];
             const newP = {
               id: uid("prj"), ...payload, progress: 0, contacts: [],
               siteRules: { keyBox: "", parkingAccess: "", neighborNotes: "" },
+              shotList: makeDefaultShotList(workType),
               documents: tmpl.map((d) => ({ id: uid("doc"), ...d, url: "", note: "", updatedAt: todayStr() })),
               memos: [], deleted: false
             };
-            state.projects.unshift(newP);
-            capturePrefs.projectId = newP.id;
-            saveProjectsState();
-            saveCapturePrefs();
-            closeModal();
-            ui.selectedId = newP.id;
-            ui.roomTab = "photos";
-            toast(`案件 ${newP.code} を登録しました`);
-            render();
+            state.projects.unshift(newP); capturePrefs.projectId = newP.id;
+            saveProjectsState(); saveCapturePrefs(); closeModal();
+            ui.selectedId = newP.id; ui.roomTab = "photos";
+            toast(`案件 ${newP.code} を登録（撮影リスト・標準書類を自動作成）`); render();
           }
         });
       }
@@ -1887,29 +1842,17 @@
         openModal(`
           <div class="px-5 py-3.5 bg-[#0F2540] text-white flex justify-between"><span class="font-extrabold text-sm">関係者を追加</span><button data-close-modal="1" class="rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold">閉じる</button></div>
           <form id="contact-form" class="p-4 space-y-3">
-            <input name="role" required placeholder="役割（例：ビル管理会社 / 防災センター）" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            <input name="role" required placeholder="役割（例：ビル管理会社）" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
             <input name="company" required placeholder="会社名・名称" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
             <input name="person" placeholder="担当者名" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-            <div class="grid grid-cols-2 gap-2">
-              <input name="phone" type="tel" placeholder="電話番号" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-              <input name="email" type="email" placeholder="メール" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-            </div>
-            <div class="flex gap-2 pt-1 pb-3 sm:pb-0">
-              <button type="button" data-close-modal="1" class="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold">キャンセル</button>
-              <button type="submit" class="flex-[2] rounded-xl bg-[#0F2540] text-white py-2.5 text-xs font-extrabold">追加</button>
-            </div>
+            <div class="grid grid-cols-2 gap-2"><input name="phone" type="tel" placeholder="電話番号" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" /><input name="email" type="email" placeholder="メール" class="rounded-xl border border-slate-300 px-3 py-2 text-sm" /></div>
+            <div class="flex gap-2 pt-1 pb-3 sm:pb-0"><button type="button" data-close-modal="1" class="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold">キャンセル</button><button type="submit" class="flex-[2] rounded-xl bg-[#0F2540] text-white py-2.5 text-xs font-extrabold">追加</button></div>
           </form>
         `);
         document.getElementById("contact-form").addEventListener("submit", (e) => {
-          e.preventDefault();
-          const p = state.projects.find((x) => x.id === pid);
-          if (!p) return;
-          const fd = new FormData(e.target);
-          p.contacts = p.contacts || [];
-          p.contacts.push({
-            id: uid("cnt"), role: String(fd.get("role") || "").trim(), company: String(fd.get("company") || "").trim(),
-            person: String(fd.get("person") || "").trim(), phone: String(fd.get("phone") || "").trim(), email: String(fd.get("email") || "").trim()
-          });
+          e.preventDefault(); const p = state.projects.find((x) => x.id === pid); if (!p) return;
+          const fd = new FormData(e.target); p.contacts = p.contacts || [];
+          p.contacts.push({ id: uid("cnt"), role: String(fd.get("role") || "").trim(), company: String(fd.get("company") || "").trim(), person: String(fd.get("person") || "").trim(), phone: String(fd.get("phone") || "").trim(), email: String(fd.get("email") || "").trim() });
           saveProjectsState(); closeModal(); toast("関係者を追加しました"); render();
         });
       }
@@ -1918,45 +1861,29 @@
         openModal(`
           <div class="px-5 py-3.5 bg-[#0F2540] text-white flex justify-between"><span class="font-extrabold text-sm">関連資料を追加</span><button data-close-modal="1" class="rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold">閉じる</button></div>
           <form id="doc-form" class="p-4 space-y-3">
-            <div class="grid grid-cols-2 gap-2">
-              <select name="category" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">${DOC_CATEGORIES.map((c) => `<option>${esc(c)}</option>`).join("")}</select>
-              <select name="status" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">${DOC_STATUSES.map((s) => `<option value="${s.id}">${s.label}</option>`).join("")}</select>
-            </div>
-            <input name="title" required placeholder="資料名（例：実施設計図 Rev.3）" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            <div class="grid grid-cols-2 gap-2"><select name="category" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">${DOC_CATEGORIES.map((c) => `<option>${esc(c)}</option>`).join("")}</select><select name="status" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">${DOC_STATUSES.map((s) => `<option value="${s.id}">${s.label}</option>`).join("")}</select></div>
+            <input name="title" required placeholder="資料名" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
             <input name="url" type="url" placeholder="GoogleドライブURL等（任意）" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-            <input name="note" placeholder="メモ・提出期限など" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-            <div class="flex gap-2 pt-1 pb-3 sm:pb-0">
-              <button type="button" data-close-modal="1" class="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold">キャンセル</button>
-              <button type="submit" class="flex-[2] rounded-xl bg-[#0F2540] text-white py-2.5 text-xs font-extrabold">登録</button>
-            </div>
+            <input name="note" placeholder="メモ・提出期限" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            <div class="flex gap-2 pt-1 pb-3 sm:pb-0"><button type="button" data-close-modal="1" class="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold">キャンセル</button><button type="submit" class="flex-[2] rounded-xl bg-[#0F2540] text-white py-2.5 text-xs font-extrabold">登録</button></div>
           </form>
         `);
         document.getElementById("doc-form").addEventListener("submit", (e) => {
-          e.preventDefault();
-          const p = state.projects.find((x) => x.id === pid);
-          if (!p) return;
-          const fd = new FormData(e.target);
-          p.documents = p.documents || [];
-          p.documents.unshift({
-            id: uid("doc"), category: String(fd.get("category") || "その他"), title: String(fd.get("title") || "").trim(),
-            status: String(fd.get("status") || "missing"), url: String(fd.get("url") || "").trim(),
-            note: String(fd.get("note") || "").trim(), updatedAt: todayStr()
-          });
+          e.preventDefault(); const p = state.projects.find((x) => x.id === pid); if (!p) return;
+          const fd = new FormData(e.target); p.documents = p.documents || [];
+          p.documents.unshift({ id: uid("doc"), category: String(fd.get("category") || "その他"), title: String(fd.get("title") || "").trim(), status: String(fd.get("status") || "missing"), url: String(fd.get("url") || "").trim(), note: String(fd.get("note") || "").trim(), updatedAt: todayStr() });
           saveProjectsState(); closeModal(); toast("資料を追加しました"); render();
         });
       }
 
-      // --- Photo Capture Handler (Camera & Multi-Select Album) ---
+      // --- Photo Capture Handler ---
       async function handleIncomingPhotoFiles(fileList) {
         if (!fileList || fileList.length === 0) return;
         const proj = state.projects.find((p) => p.id === capturePrefs.projectId && !p.deleted) || activeProjects()[0];
-        if (!proj) {
-          toast("先に案件を1件登録してください", "err");
-          return;
-        }
-        ui.isProcessingPhoto = true;
-        render();
+        if (!proj) { toast("先に案件を1件登録してください", "err"); return; }
+        ui.isProcessingPhoto = true; render();
         let savedCount = 0;
+        let lastPhotoId = "";
         try {
           for (const file of Array.from(fileList)) {
             const stamp = nowStamp();
@@ -1970,31 +1897,30 @@
               location: capturePrefs.location || "",
               caption: capturePrefs.caption || `${capturePrefs.trade} 撮影`,
               takenAt: stamp,
-              photographer: capturePrefs.photographer || proj.manager || "CAMEL WORKS"
+              photographer: capturePrefs.photographer || proj.manager || state.companyName || "CAMEL WORKS"
             };
-            const dataUrl = await processCapturedImage(file, bbInfo);
+            const { rawImg, img } = await processFileToRawAndComposite(file, bbInfo);
             const photoObj = {
-              id: uid("pho"),
-              projectId: proj.id,
-              trade: bbInfo.trade,
-              location: bbInfo.location,
-              phase: bbInfo.phase,
-              takenAt: stamp,
-              photographer: bbInfo.photographer,
-              caption: bbInfo.caption,
-              comment: capturePrefs.comment || "",
-              hasBlackboard: bbInfo.hasBlackboard,
-              bbStyle: bbInfo.bbStyle,
-              bbPos: bbInfo.bbPos,
-              img: dataUrl,
-              createdAt: new Date().toISOString()
+              id: uid("pho"), projectId: proj.id, trade: bbInfo.trade, location: bbInfo.location,
+              phase: bbInfo.phase, takenAt: stamp, photographer: bbInfo.photographer,
+              caption: bbInfo.caption, comment: capturePrefs.comment || "",
+              hasBlackboard: bbInfo.hasBlackboard, bbStyle: bbInfo.bbStyle, bbPos: bbInfo.bbPos,
+              rawImg, img, createdAt: new Date().toISOString()
             };
             photos.unshift(photoObj);
             await PhotoDB.put(photoObj);
+            lastPhotoId = photoObj.id;
             savedCount++;
           }
-          toast(`${savedCount}枚の写真を「${proj.name} / ${capturePrefs.trade}」へ保存しました`);
-        } catch (err) {
+          // Link to checklist item if launched from Shot List
+          if (capturePrefs.pendingShotItemId && lastPhotoId) {
+            const shot = (proj.shotList || []).find((s) => s.id === capturePrefs.pendingShotItemId);
+            if (shot) { shot.donePhotoId = lastPhotoId; saveProjectsState(); }
+            capturePrefs.pendingShotItemId = "";
+            saveCapturePrefs();
+          }
+          toast(`${savedCount}枚を「${proj.name} / ${capturePrefs.trade}」へ保存しました`);
+        } catch {
           toast("写真の読み込みに失敗しました", "err");
         } finally {
           ui.isProcessingPhoto = false;
@@ -2003,39 +1929,24 @@
       }
 
       document.getElementById("global-camera-input").addEventListener("change", async (e) => {
-        const files = e.target.files;
-        await handleIncomingPhotoFiles(files);
-        e.target.value = "";
+        await handleIncomingPhotoFiles(e.target.files); e.target.value = "";
       });
-
       document.getElementById("global-album-input").addEventListener("change", async (e) => {
-        const files = e.target.files;
-        await handleIncomingPhotoFiles(files);
-        e.target.value = "";
+        await handleIncomingPhotoFiles(e.target.files); e.target.value = "";
       });
 
       function exportCsv() {
-        const headers = ["案件番号", "工事名称", "工事種別", "ステータス", "工事住所", "着工日", "竣工予定日", "進捗(%)", "契約金額(税抜)", "契約金額(税込)", "担当監督", "発注者", "発注者TEL", "登録写真枚数"];
-        const rows = activeProjects().map((p) => [
-          p.code, p.name, p.workType, getStatusMeta(p.status).label, p.address, p.startDate, p.endDate,
-          p.progress || 0, Number(p.contractAmount) || 0, Math.round((Number(p.contractAmount) || 0) * 1.1),
-          p.manager, p.client?.company || "", p.client?.phone || "", getProjectPhotos(p.id).length
-        ]);
+        const headers = ["案件番号", "工事名称", "工事種別", "ステータス", "工事住所", "着工日", "竣工予定日", "進捗(%)", "契約金額(税抜)", "契約金額(税込)", "担当監督", "発注者", "発注者TEL", "写真枚数"];
+        const rows = activeProjects().map((p) => [p.code, p.name, p.workType, getStatusMeta(p.status).label, p.address, p.startDate, p.endDate, p.progress || 0, Number(p.contractAmount) || 0, Math.round((Number(p.contractAmount) || 0) * 1.1), p.manager, p.client?.company || "", p.client?.phone || "", getProjectPhotos(p.id).length]);
         const csvLine = (arr) => arr.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",");
         const blob = new Blob(["\uFEFF" + [headers, ...rows].map(csvLine).join("\r\n")], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url; a.download = `CAMEL_WORKS_案件一覧_${todayStr()}.csv`; a.click();
-        URL.revokeObjectURL(url);
+        const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `CAMEL_WORKS_案件一覧_${todayStr()}.csv`; a.click(); URL.revokeObjectURL(url);
         toast("Excel用CSVを出力しました");
       }
 
       function exportJson() {
-        const blob = new Blob([JSON.stringify({ schema: "camel-works-projects-v1", exportedAt: new Date().toISOString(), includeTax: state.includeTax, projects: state.projects }, null, 2)], { type: "application/json" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url; a.download = `CAMEL_WORKS_案件バックアップ_${todayStr()}.json`; a.click();
-        URL.revokeObjectURL(url);
+        const blob = new Blob([JSON.stringify({ schema: "camel-works-projects-v1", exportedAt: new Date().toISOString(), includeTax: state.includeTax, companyName: state.companyName, projects: state.projects }, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `CAMEL_WORKS_案件バックアップ_${todayStr()}.json`; a.click(); URL.revokeObjectURL(url);
         toast("案件JSONを保存しました");
       }
 
@@ -2043,14 +1954,12 @@
         const app = document.getElementById("app");
         const selected = ui.selectedId ? state.projects.find((p) => p.id === ui.selectedId && !p.deleted) : null;
         if (ui.selectedId && !selected) ui.selectedId = null;
-
         let body = "";
         if (selected) body = renderProjectRoom(selected);
         else if (ui.tab === "list") body = renderListView();
         else if (ui.tab === "capture") body = renderCaptureView();
         else if (ui.tab === "photos") body = renderAllPhotosView();
         else body = renderToolsView();
-
         app.innerHTML = `${renderHeader()}${selected ? "" : renderInstallBanner()}<main class="flex-1">${body}</main>${renderBottomNav()}`;
         bindEvents();
       }
@@ -2065,53 +1974,70 @@
         document.querySelectorAll("[data-edit-project]").forEach((el) => el.addEventListener("click", () => { const p = state.projects.find((x) => x.id === el.dataset.editProject); if (p) openProjectFormModal(p); }));
 
         document.querySelectorAll("[data-open-room]").forEach((el) => el.addEventListener("click", () => {
-          ui.selectedId = el.dataset.openRoom; ui.roomTab = "photos"; ui.roomPhotoView = "grid"; ui.photoTradeFilter = "all"; ui.photoPhaseFilter = "all";
-          render(); window.scrollTo(0, 0);
+          ui.selectedId = el.dataset.openRoom; ui.roomTab = "photos"; ui.roomPhotoView = "grid"; ui.photoTradeFilter = "all"; ui.photoPhaseFilter = "all"; render(); window.scrollTo(0, 0);
         }));
-        document.querySelectorAll("[data-open-room-photos]").forEach((el) => el.addEventListener("click", () => {
-          ui.selectedId = el.dataset.openRoomPhotos; ui.roomTab = "photos"; ui.roomPhotoView = "grid"; render(); window.scrollTo(0, 0);
-        }));
-        document.querySelectorAll("[data-open-room-docs]").forEach((el) => el.addEventListener("click", () => {
-          ui.selectedId = el.dataset.openRoomDocs; ui.roomTab = "docs"; render(); window.scrollTo(0, 0);
-        }));
+        document.querySelectorAll("[data-open-room-photos]").forEach((el) => el.addEventListener("click", () => { ui.selectedId = el.dataset.openRoomPhotos; ui.roomTab = "photos"; ui.roomPhotoView = "grid"; render(); window.scrollTo(0, 0); }));
+        document.querySelectorAll("[data-open-room-docs]").forEach((el) => el.addEventListener("click", () => { ui.selectedId = el.dataset.openRoomDocs; ui.roomTab = "docs"; render(); window.scrollTo(0, 0); }));
         document.querySelectorAll("[data-jump-capture]").forEach((el) => el.addEventListener("click", () => {
-          capturePrefs.projectId = el.dataset.jumpCapture;
-          saveCapturePrefs();
-          ui.selectedId = null;
-          ui.tab = "capture";
-          render();
-          window.scrollTo(0, 0);
+          capturePrefs.projectId = el.dataset.jumpCapture; capturePrefs.pendingShotItemId = ""; saveCapturePrefs();
+          ui.selectedId = null; ui.tab = "capture"; render(); window.scrollTo(0, 0);
         }));
         document.querySelectorAll("[data-quick-album]").forEach((el) => el.addEventListener("click", () => {
-          capturePrefs.projectId = el.dataset.quickAlbum;
-          saveCapturePrefs();
+          capturePrefs.projectId = el.dataset.quickAlbum; capturePrefs.pendingShotItemId = ""; saveCapturePrefs();
           document.getElementById("global-album-input").click();
         }));
 
-        // Capture Screen controls
-        const btnCam = document.getElementById("btn-launch-camera");
-        if (btnCam) btnCam.addEventListener("click", () => document.getElementById("global-camera-input").click());
-        const btnAlb = document.getElementById("btn-launch-album");
-        if (btnAlb) btnAlb.addEventListener("click", () => document.getElementById("global-album-input").click());
+        // Shoot directly from Shot Checklist (auto-fills blackboard & opens iPhone camera!)
+        document.querySelectorAll("[data-shoot-item]").forEach((el) => el.addEventListener("click", () => {
+          const p = state.projects.find((x) => x.id === el.dataset.pid);
+          const item = p?.shotList?.find((s) => s.id === el.dataset.shootItem);
+          if (!p || !item) return;
+          capturePrefs.projectId = p.id;
+          capturePrefs.trade = item.trade;
+          capturePrefs.phase = item.phase;
+          capturePrefs.location = item.location;
+          capturePrefs.caption = item.caption;
+          capturePrefs.hasBlackboard = true;
+          capturePrefs.pendingShotItemId = item.id;
+          saveCapturePrefs();
+          document.getElementById("global-camera-input").click();
+        }));
+        document.querySelectorAll("[data-open-add-shot]").forEach((el) => el.addEventListener("click", () => openAddShotModal(el.dataset.openAddShot)));
+        document.querySelectorAll("[data-del-shot]").forEach((el) => el.addEventListener("click", () => {
+          const p = state.projects.find((x) => x.id === el.dataset.pid); if (!p) return;
+          p.shotList = (p.shotList || []).filter((s) => s.id !== el.dataset.delShot);
+          saveProjectsState(); render();
+        }));
 
-        const capBbToggle = document.getElementById("cap-bb-toggle");
-        if (capBbToggle) capBbToggle.addEventListener("change", (e) => { capturePrefs.hasBlackboard = e.target.checked; saveCapturePrefs(); render(); });
+        // Capture Screen controls & Blackboard Templates
+        const btnCam = document.getElementById("btn-launch-camera"); if (btnCam) btnCam.addEventListener("click", () => document.getElementById("global-camera-input").click());
+        const btnAlb = document.getElementById("btn-launch-album"); if (btnAlb) btnAlb.addEventListener("click", () => document.getElementById("global-album-input").click());
+        const capBbToggle = document.getElementById("cap-bb-toggle"); if (capBbToggle) capBbToggle.addEventListener("change", (e) => { capturePrefs.hasBlackboard = e.target.checked; saveCapturePrefs(); render(); });
         document.querySelectorAll("[data-bb-style]").forEach((el) => el.addEventListener("click", () => { capturePrefs.bbStyle = el.dataset.bbStyle; saveCapturePrefs(); render(); }));
         document.querySelectorAll("[data-bb-pos]").forEach((el) => el.addEventListener("click", () => { capturePrefs.bbPos = el.dataset.bbPos; saveCapturePrefs(); render(); }));
 
+        document.querySelectorAll("[data-apply-tpl]").forEach((el) => el.addEventListener("click", () => {
+          const t = bbTemplates.find((x) => x.id === el.dataset.applyTpl); if (!t) return;
+          capturePrefs.trade = t.trade; capturePrefs.phase = t.phase; capturePrefs.location = t.location; capturePrefs.caption = t.caption;
+          saveCapturePrefs(); toast(`テンプレ「${t.name}」を適用しました`); render();
+        }));
+        document.querySelectorAll("[data-del-tpl]").forEach((el) => el.addEventListener("click", () => {
+          bbTemplates = bbTemplates.filter((x) => x.id !== el.dataset.delTpl); saveBbTemplates(); render();
+        }));
+        const saveTplBtn = document.getElementById("btn-save-bb-tpl");
+        if (saveTplBtn) saveTplBtn.addEventListener("click", () => {
+          const name = prompt("テンプレート名を入力（例：店舗サイン取付）", capturePrefs.caption || capturePrefs.trade);
+          if (!name || !name.trim()) return;
+          bbTemplates.unshift({ id: uid("tpl"), name: name.trim(), trade: capturePrefs.trade, phase: capturePrefs.phase, location: capturePrefs.location, caption: capturePrefs.caption, custom: true });
+          saveBbTemplates(); toast(`黒板テンプレ「${name.trim()}」を保存しました`); render();
+        });
+
         const bindCapField = (id, key, rerenderOnChange = false) => {
-          const el = document.getElementById(id);
-          if (!el) return;
+          const el = document.getElementById(id); if (!el) return;
           el.addEventListener(el.tagName === "SELECT" ? "change" : "input", (e) => {
-            capturePrefs[key] = e.target.value;
-            saveCapturePrefs();
+            capturePrefs[key] = e.target.value; saveCapturePrefs();
             if (rerenderOnChange) render();
-            else {
-              const pos = e.target.selectionStart;
-              render();
-              const again = document.getElementById(id);
-              if (again) { again.focus(); if (pos !== null) again.setSelectionRange(pos, pos); }
-            }
+            else { const pos = e.target.selectionStart; render(); const again = document.getElementById(id); if (again) { again.focus(); if (pos !== null) again.setSelectionRange(pos, pos); } }
           });
         };
         bindCapField("cap-project", "projectId", true);
@@ -2128,45 +2054,34 @@
         document.querySelectorAll("[data-select-folder]").forEach((el) => el.addEventListener("click", () => { ui.photoTradeFilter = el.dataset.selectFolder; ui.roomPhotoView = "grid"; render(); }));
         document.querySelectorAll("[data-phase-filter]").forEach((el) => el.addEventListener("click", () => { ui.photoPhaseFilter = el.dataset.phaseFilter; render(); }));
         document.querySelectorAll("[data-open-photo]").forEach((el) => el.addEventListener("click", () => openPhotoDetailModal(el.dataset.openPhoto)));
+        document.querySelectorAll("[data-ledger-per]").forEach((el) => el.addEventListener("click", () => { ui.ledgerPerPage = Number(el.dataset.ledgerPer) || 3; render(); }));
+        const lCover = document.getElementById("ledger-cover-chk"); if (lCover) lCover.addEventListener("change", (e) => { ui.ledgerCover = e.target.checked; render(); });
 
-        const roomTradeSel = document.getElementById("room-trade-filter");
-        if (roomTradeSel) roomTradeSel.addEventListener("change", (e) => { ui.photoTradeFilter = e.target.value; render(); });
-
-        const allPhotosPrj = document.getElementById("all-photos-project");
-        if (allPhotosPrj) allPhotosPrj.addEventListener("change", (e) => { ui.allPhotosProjectFilter = e.target.value; render(); });
+        const roomTradeSel = document.getElementById("room-trade-filter"); if (roomTradeSel) roomTradeSel.addEventListener("change", (e) => { ui.photoTradeFilter = e.target.value; render(); });
+        const allPhotosPrj = document.getElementById("all-photos-project"); if (allPhotosPrj) allPhotosPrj.addEventListener("change", (e) => { ui.allPhotosProjectFilter = e.target.value; render(); });
         document.querySelectorAll("[data-toggle-all-ledger]").forEach((el) => el.addEventListener("click", () => { ui.allPhotosLedgerMode = !ui.allPhotosLedgerMode; render(); }));
 
-        // List Search / Filter / Sort
         const searchEl = document.getElementById("search-input");
-        if (searchEl) searchEl.addEventListener("input", (e) => {
-          ui.search = e.target.value; const pos = e.target.selectionStart; render();
-          const again = document.getElementById("search-input"); if (again) { again.focus(); again.setSelectionRange(pos, pos); }
-        });
-        const sortEl = document.getElementById("sort-select");
-        if (sortEl) sortEl.addEventListener("change", (e) => { ui.sortBy = e.target.value; render(); });
+        if (searchEl) searchEl.addEventListener("input", (e) => { ui.search = e.target.value; const pos = e.target.selectionStart; render(); const again = document.getElementById("search-input"); if (again) { again.focus(); again.setSelectionRange(pos, pos); } });
+        const sortEl = document.getElementById("sort-select"); if (sortEl) sortEl.addEventListener("change", (e) => { ui.sortBy = e.target.value; render(); });
         document.querySelectorAll("[data-status-chip]").forEach((el) => el.addEventListener("click", () => { ui.statusFilter = el.dataset.statusChip; render(); }));
-
-        // Tools sub-tab
         document.querySelectorAll("[data-tools-sub]").forEach((el) => el.addEventListener("click", () => { ui.toolsSubTab = el.dataset.toolsSub; render(); }));
         document.querySelectorAll("[data-doc-filter]").forEach((el) => el.addEventListener("click", () => { ui.docFilter = el.dataset.docFilter; render(); }));
 
-        // Project Room mutations
+        // Project mutations
         document.querySelectorAll("[data-set-status]").forEach((el) => el.addEventListener("click", () => {
           const p = state.projects.find((x) => x.id === el.dataset.pid); if (!p) return;
           p.status = el.dataset.setStatus; if (p.status === "completed") p.progress = 100;
-          p.updatedAt = new Date().toISOString(); saveProjectsState(); toast(`ステータスを「${getStatusMeta(p.status).label}」に変更`); render();
+          saveProjectsState(); toast(`ステータスを「${getStatusMeta(p.status).label}」に変更`); render();
         }));
         const slider = document.getElementById("progress-slider");
         if (slider) {
           slider.addEventListener("input", (e) => { const lbl = document.getElementById("progress-label"); if (lbl) lbl.textContent = `${e.target.value}%`; });
-          slider.addEventListener("change", (e) => {
-            const p = state.projects.find((x) => x.id === slider.dataset.pid); if (!p) return;
-            p.progress = Number(e.target.value) || 0; p.updatedAt = new Date().toISOString(); saveProjectsState(); toast(`進捗 ${p.progress}% に更新`);
-          });
+          slider.addEventListener("change", (e) => { const p = state.projects.find((x) => x.id === slider.dataset.pid); if (!p) return; p.progress = Number(e.target.value) || 0; saveProjectsState(); toast(`進捗 ${p.progress}% に更新`); });
         }
         document.querySelectorAll("[data-dup-project]").forEach((el) => el.addEventListener("click", () => {
           const orig = state.projects.find((x) => x.id === el.dataset.dupProject); if (!orig) return;
-          const copy = JSON.parse(JSON.stringify(orig)); copy.id = uid("prj"); copy.code = nextProjectCode(); copy.name = `${orig.name}（コピー）`; copy.status = "estimating"; copy.progress = 0; copy.updatedAt = new Date().toISOString();
+          const copy = JSON.parse(JSON.stringify(orig)); copy.id = uid("prj"); copy.code = nextProjectCode(); copy.name = `${orig.name}（コピー）`; copy.status = "estimating"; copy.progress = 0; copy.shotList = makeDefaultShotList(copy.workType);
           state.projects.unshift(copy); saveProjectsState(); ui.selectedId = copy.id; toast(`案件 ${copy.code} として複製しました`); render();
         }));
         document.querySelectorAll("[data-del-project]").forEach((el) => el.addEventListener("click", () => {
@@ -2174,49 +2089,36 @@
           if (!confirm(`案件「${p.name}」をゴミ箱へ移動しますか？`)) return;
           p.deleted = true; saveProjectsState(); ui.selectedId = null; toast("ゴミ箱へ移動しました"); render();
         }));
-        document.querySelectorAll("[data-copy-text]").forEach((el) => el.addEventListener("click", async () => {
-          try { await navigator.clipboard.writeText(el.dataset.copyText); toast("住所をコピーしました"); } catch { toast("コピーできませんでした", "err"); }
-        }));
+        document.querySelectorAll("[data-copy-text]").forEach((el) => el.addEventListener("click", async () => { try { await navigator.clipboard.writeText(el.dataset.copyText); toast("住所をコピーしました"); } catch { toast("コピーできませんでした", "err"); } }));
 
-        // Contacts & Docs & Memos
         document.querySelectorAll("[data-open-add-contact]").forEach((el) => el.addEventListener("click", () => openAddContactModal(el.dataset.openAddContact)));
-        document.querySelectorAll("[data-del-contact]").forEach((el) => el.addEventListener("click", () => {
-          const p = state.projects.find((x) => x.id === el.dataset.pid); if (!p) return;
-          p.contacts = (p.contacts || []).filter((c) => c.id !== el.dataset.delContact); saveProjectsState(); render();
-        }));
+        document.querySelectorAll("[data-del-contact]").forEach((el) => el.addEventListener("click", () => { const p = state.projects.find((x) => x.id === el.dataset.pid); if (!p) return; p.contacts = (p.contacts || []).filter((c) => c.id !== el.dataset.delContact); saveProjectsState(); render(); }));
         document.querySelectorAll("[data-open-add-doc]").forEach((el) => el.addEventListener("click", () => openAddDocModal(el.dataset.openAddDoc)));
         document.querySelectorAll("[data-cycle-doc]").forEach((el) => el.addEventListener("click", () => {
           const p = state.projects.find((x) => x.id === el.dataset.pid); const d = p?.documents?.find((x) => x.id === el.dataset.cycleDoc); if (!d) return;
           const next = DOC_STATUSES[(DOC_STATUSES.findIndex((s) => s.id === d.status) + 1) % DOC_STATUSES.length];
           d.status = next.id; d.updatedAt = todayStr(); saveProjectsState(); toast(`「${d.title}」→ ${next.label}`); render();
         }));
-        document.querySelectorAll("[data-del-doc]").forEach((el) => el.addEventListener("click", () => {
-          const p = state.projects.find((x) => x.id === el.dataset.pid); if (!p) return;
-          p.documents = (p.documents || []).filter((d) => d.id !== el.dataset.delDoc); saveProjectsState(); render();
-        }));
+        document.querySelectorAll("[data-del-doc]").forEach((el) => el.addEventListener("click", () => { const p = state.projects.find((x) => x.id === el.dataset.pid); if (!p) return; p.documents = (p.documents || []).filter((d) => d.id !== el.dataset.delDoc); saveProjectsState(); render(); }));
 
         const rulesForm = document.getElementById("site-rules-form");
         if (rulesForm) rulesForm.addEventListener("submit", (e) => {
-          e.preventDefault();
-          const p = state.projects.find((x) => x.id === rulesForm.dataset.pid); if (!p) return;
+          e.preventDefault(); const p = state.projects.find((x) => x.id === rulesForm.dataset.pid); if (!p) return;
           const fd = new FormData(rulesForm);
           p.siteRules = { keyBox: String(fd.get("keyBox") || "").trim(), parkingAccess: String(fd.get("parkingAccess") || "").trim(), neighborNotes: String(fd.get("neighborNotes") || "").trim() };
           saveProjectsState(); toast("現場ルールを保存しました");
         });
         const memoForm = document.getElementById("quick-memo-form");
         if (memoForm) memoForm.addEventListener("submit", (e) => {
-          e.preventDefault();
-          const p = state.projects.find((x) => x.id === memoForm.dataset.pid); if (!p) return;
+          e.preventDefault(); const p = state.projects.find((x) => x.id === memoForm.dataset.pid); if (!p) return;
           const text = String(new FormData(memoForm).get("text") || "").trim(); if (!text) return;
-          p.memos = p.memos || []; p.memos.unshift({ id: uid("mm"), date: nowStamp(), text });
-          saveProjectsState(); toast("現場メモを投稿しました"); render();
+          p.memos = p.memos || []; p.memos.unshift({ id: uid("mm"), date: nowStamp(), text }); saveProjectsState(); toast("現場メモを投稿しました"); render();
         });
-        document.querySelectorAll("[data-del-memo]").forEach((el) => el.addEventListener("click", () => {
-          const p = state.projects.find((x) => x.id === el.dataset.pid); if (!p) return;
-          p.memos = (p.memos || []).filter((m) => m.id !== el.dataset.delMemo); saveProjectsState(); render();
-        }));
+        document.querySelectorAll("[data-del-memo]").forEach((el) => el.addEventListener("click", () => { const p = state.projects.find((x) => x.id === el.dataset.pid); if (!p) return; p.memos = (p.memos || []).filter((m) => m.id !== el.dataset.delMemo); saveProjectsState(); render(); }));
 
-        // Settings
+        const coForm = document.getElementById("company-name-form");
+        if (coForm) coForm.addEventListener("submit", (e) => { e.preventDefault(); state.companyName = String(new FormData(coForm).get("companyName") || "CAMEL WORKS").trim() || "CAMEL WORKS"; saveProjectsState(); toast("自社名を保存しました"); });
+
         document.querySelectorAll("[data-export-csv]").forEach((el) => el.addEventListener("click", exportCsv));
         document.querySelectorAll("[data-export-json]").forEach((el) => el.addEventListener("click", exportJson));
         const imp = document.getElementById("import-json-input");
@@ -2225,37 +2127,25 @@
           const r = new FileReader();
           r.onload = () => {
             try {
-              const parsed = JSON.parse(r.result);
-              if (!parsed || !Array.isArray(parsed.projects)) throw new Error("bad");
+              const parsed = JSON.parse(r.result); if (!parsed || !Array.isArray(parsed.projects)) throw new Error("bad");
               if (!confirm(`${parsed.projects.length}件の案件を読み込みますか？`)) return;
               state.projects = parsed.projects; saveProjectsState(); ui.tab = "list"; toast("案件データを復元しました"); render();
             } catch { toast("JSON形式が正しくありません", "err"); }
-          };
-          r.readAsText(f);
+          }; r.readAsText(f);
         });
         document.querySelectorAll("[data-clear-all]").forEach((el) => el.addEventListener("click", async () => {
-          if (!confirm("サンプルを含む案件と写真をすべて消して、空の状態から始めますか？")) return;
-          state.projects = []; photos = [];
-          saveProjectsState(); await PhotoDB.clear(); localStorage.setItem(PHOTO_SEEDED_KEY, "1");
-          ui.tab = "list"; toast("空の状態にしました。新規案件から始められます"); render();
+          if (!confirm("サンプルを含む案件と写真をすべて消して空から始めますか？")) return;
+          state.projects = []; photos = []; saveProjectsState(); await PhotoDB.clear(); localStorage.setItem(PHOTO_SEEDED_KEY, "1");
+          ui.tab = "list"; toast("空の状態にしました"); render();
         }));
         document.querySelectorAll("[data-restore-sample]").forEach((el) => el.addEventListener("click", async () => {
           if (!confirm("サンプル案件3件とサンプル写真4枚を入れ直しますか？")) return;
-          state.projects = createSampleProjects(); saveProjectsState();
-          await PhotoDB.clear();
-          const sPhotos = createSamplePhotos();
-          for (const ph of sPhotos) await PhotoDB.put(ph);
-          photos = sPhotos; localStorage.setItem(PHOTO_SEEDED_KEY, "1");
-          ui.tab = "list"; toast("サンプル案件＆写真をセットしました"); render();
+          state.projects = createSampleProjects(); saveProjectsState(); await PhotoDB.clear();
+          const sPhotos = createSamplePhotos(); for (const ph of sPhotos) await PhotoDB.put(ph);
+          photos = sPhotos; localStorage.setItem(PHOTO_SEEDED_KEY, "1"); ui.tab = "list"; toast("サンプルを復元しました"); render();
         }));
-        document.querySelectorAll("[data-restore-project]").forEach((el) => el.addEventListener("click", () => {
-          const p = state.projects.find((x) => x.id === el.dataset.restoreProject); if (!p) return;
-          p.deleted = false; saveProjectsState(); toast(`案件 ${p.code} を復元しました`); render();
-        }));
-        document.querySelectorAll("[data-purge-project]").forEach((el) => el.addEventListener("click", () => {
-          if (!confirm("完全に削除しますか？")) return;
-          state.projects = state.projects.filter((x) => x.id !== el.dataset.purgeProject); saveProjectsState(); render();
-        }));
+        document.querySelectorAll("[data-restore-project]").forEach((el) => el.addEventListener("click", () => { const p = state.projects.find((x) => x.id === el.dataset.restoreProject); if (!p) return; p.deleted = false; saveProjectsState(); toast(`案件 ${p.code} を復元しました`); render(); }));
+        document.querySelectorAll("[data-purge-project]").forEach((el) => el.addEventListener("click", () => { if (!confirm("完全に削除しますか？")) return; state.projects = state.projects.filter((x) => x.id !== el.dataset.purgeProject); saveProjectsState(); render(); }));
       }
 
       async function boot() {
@@ -2263,8 +2153,7 @@
         if (photos.length === 0 && !localStorage.getItem(PHOTO_SEEDED_KEY) && state.projects.some((p) => p.id === "prj_cw_001")) {
           const seeded = createSamplePhotos();
           for (const ph of seeded) await PhotoDB.put(ph);
-          photos = seeded;
-          localStorage.setItem(PHOTO_SEEDED_KEY, "1");
+          photos = seeded; localStorage.setItem(PHOTO_SEEDED_KEY, "1");
         }
         render();
       }
@@ -2272,7 +2161,6 @@
       if ("serviceWorker" in navigator) {
         window.addEventListener("load", () => { navigator.serviceWorker.register("./sw.js").catch(() => {}); });
       }
-
       boot();
     })();
   </script>

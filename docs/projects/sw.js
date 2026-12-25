@@ -1,4 +1,4 @@
-const CACHE_NAME = "camel-projects-v2";
+const CACHE_NAME = "camel-projects-v3";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
